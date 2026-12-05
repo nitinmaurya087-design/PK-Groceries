@@ -74,6 +74,12 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await admin.getByLabel('Password').fill(adminPassword!);
   await admin.getByRole('button', { name: 'Sign in' }).click();
   await expect(admin).toHaveURL(/dashboard/);
+  expect(
+    (await adminContext.cookies()).some(
+      (cookie) => cookie.name === 'pk_session' && cookie.httpOnly,
+    ),
+  ).toBe(true);
+  expect(await admin.evaluate(() => sessionStorage.getItem('pk-admin-token'))).toBeNull();
 
   await admin.goto('http://localhost:3001/settings');
   await expect(admin.getByRole('heading', { name: 'Delivery and pickup' })).toBeVisible();
@@ -116,6 +122,12 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await page.getByLabel('Password').fill('browser-test-password-123');
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/cart/);
+  expect(
+    (await page.context().cookies()).some(
+      (cookie) => cookie.name === 'pk_session' && cookie.httpOnly,
+    ),
+  ).toBe(true);
+  expect(await page.evaluate(() => sessionStorage.getItem('pk-customer-token'))).toBeNull();
   await page.goto(`/search?q=${encodeURIComponent(productName)}`);
   await page.getByRole('link', { name: productName }).click();
   await expect(page.getByRole('heading', { name: productName, exact: true })).toBeVisible();

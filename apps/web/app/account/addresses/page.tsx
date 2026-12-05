@@ -39,10 +39,14 @@ export default function AddressesPage() {
     setItems(await apiRequest<Address[]>('/v1/addresses', {}, true));
   }
   useEffect(() => {
-    if (!sessionStorage.getItem('pk-customer-token')) return;
-    setAuthenticated(true);
-    load().catch((e) =>
-      setError(e instanceof Error ? e.message : 'Saved addresses could not load.'),
+    void import('@/lib/api').then(({ customerSession }) =>
+      customerSession().then((signedIn) => {
+        if (!signedIn) return;
+        setAuthenticated(true);
+        load().catch((e) =>
+          setError(e instanceof Error ? e.message : 'Saved addresses could not load.'),
+        );
+      }),
     );
   }, []);
   async function save(e: FormEvent) {

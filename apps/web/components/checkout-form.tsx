@@ -43,11 +43,12 @@ export function CheckoutForm() {
   const [message, setMessage] = useState('');
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    if (!sessionStorage.getItem('pk-customer-token')) {
-      router.replace('/login');
-      return;
-    }
-    setReady(true);
+    void import('@/lib/api').then(({ customerSession }) =>
+      customerSession().then((signedIn) => {
+        if (!signedIn) router.replace('/login');
+        else setReady(true);
+      }),
+    );
     Promise.all([
       apiRequest<Address[]>('/v1/addresses', {}, true),
       apiRequest<Cart>('/v1/cart', {}, true),

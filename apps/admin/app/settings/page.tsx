@@ -1,7 +1,7 @@
 'use client';
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { adminRequest, adminToken } from '@/lib/api';
+import { adminRequest } from '@/lib/api';
 type Settings = {
   serviceablePincodes: string[];
   deliveryChargePaise: number;
@@ -22,10 +22,6 @@ export default function SettingsPage() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   useEffect(() => {
-    if (!adminToken()) {
-      window.location.replace('/login');
-      return;
-    }
     adminRequest<Settings>('/v1/store/settings')
       .then(setSettings)
       .catch((e) => setError(e instanceof Error ? e.message : 'Settings could not load.'));

@@ -1,10 +1,14 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import { API_BASE, customerSession } from '@/lib/api';
 export default function AccountPage() {
   const [signedIn, setSignedIn] = useState(false);
-  useEffect(() => setSignedIn(Boolean(sessionStorage.getItem('pk-customer-token'))), []);
-  function signOut() {
+  useEffect(() => {
+    void customerSession().then(setSignedIn);
+  }, []);
+  async function signOut() {
+    await fetch(`${API_BASE}/api/v1/auth/logout`, { method: 'POST', credentials: 'include' });
     sessionStorage.removeItem('pk-customer-token');
     setSignedIn(false);
   }

@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { adminRequest, adminToken } from '@/lib/api';
+import { adminRequest } from '@/lib/api';
 type Product = {
   id: string;
   name: string;
@@ -22,10 +22,6 @@ export default function PosPage() {
     setProducts(await adminRequest<Product[]>('/v1/admin/products'));
   }
   useEffect(() => {
-    if (!adminToken()) {
-      window.location.replace('/login');
-      return;
-    }
     load().catch((e) => setError(e instanceof Error ? e.message : 'Products could not load.'));
   }, []);
   const available = products.filter((p) => p.isActive && !p.isDemo && p.stockQty > 0);

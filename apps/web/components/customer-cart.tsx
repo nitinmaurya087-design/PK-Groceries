@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, customerSession } from '@/lib/api';
 type Cart = {
   items: Array<{
     id: string;
@@ -23,11 +23,13 @@ export function CustomerCart() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (!sessionStorage.getItem('pk-customer-token')) return;
-    setAuthenticated(true);
-    apiRequest<Cart>('/v1/cart', {}, true)
-      .then(setCart)
-      .catch((e) => setMessage(e instanceof Error ? e.message : 'Cart is unavailable.'));
+    void customerSession().then((signedIn) => {
+      if (!signedIn) return;
+      setAuthenticated(true);
+      return apiRequest<Cart>('/v1/cart', {}, true)
+        .then(setCart)
+        .catch((e) => setMessage(e instanceof Error ? e.message : 'Cart is unavailable.'));
+    });
   }, []);
   async function remove(productId: string) {
     setBusy(true);

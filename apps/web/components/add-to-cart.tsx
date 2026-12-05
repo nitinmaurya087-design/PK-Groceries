@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { customerSession } from '@/lib/api';
 import Link from 'next/link';
 import { apiRequest } from '@/lib/api';
 export function AddToCart({
@@ -15,7 +16,7 @@ export function AddToCart({
   const [busy, setBusy] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   useEffect(() => {
-    setAuthenticated(Boolean(window.sessionStorage.getItem('pk-customer-token')));
+    void customerSession().then(setAuthenticated);
   }, []);
   async function add() {
     setMessage('');

@@ -1,13 +1,27 @@
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 export function adminToken() {
-  return typeof window === 'undefined' ? null : window.sessionStorage.getItem('pk-admin-token');
+  return null;
+}
+export async function adminSession() {
+  try {
+    const user = await adminRequest<{ role: string }>('/v1/auth/me');
+    if (user.role === 'ADMIN' || user.role === 'STAFF') return true;
+  } catch {
+    /* no active session */
+  }
+  window.location.replace('/login');
+  return false;
 }
 export async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = adminToken();
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
-  if (token) headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(`${API}/api${path}`, { ...init, headers, cache: 'no-store' });
+  headers.delete('Authorization');
+  const response = await fetch(`${API}/api${path}`, {
+    ...init,
+    headers,
+    cache: 'no-store',
+    credentials: 'include',
+  });
   const result = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
     const message =
@@ -17,7 +31,7 @@ export async function adminRequest<T>(path: string, init: RequestInit = {}): Pro
       typeof result.message === 'string'
         ? result.message
         : `Request failed (${response.status}).`;
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401) {
       sessionStorage.removeItem('pk-admin-token');
       window.location.assign('/login');
     }

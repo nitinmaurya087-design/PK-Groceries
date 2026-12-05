@@ -1,7 +1,7 @@
 'use client';
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { adminRequest, adminToken } from '@/lib/api';
+import { adminRequest } from '@/lib/api';
 type Order = {
   id: string;
   orderNumber: string;
@@ -34,10 +34,6 @@ export default function OrdersPage() {
     setOrders(await adminRequest<Order[]>('/v1/admin/orders'));
   }
   useEffect(() => {
-    if (!adminToken()) {
-      window.location.replace('/login');
-      return;
-    }
     load().catch((e) => setError(e instanceof Error ? e.message : 'Orders could not load.'));
   }, []);
   async function verify(id: string, status: 'PAID' | 'FAILED') {

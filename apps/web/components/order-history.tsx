@@ -1,7 +1,7 @@
 'use client';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
-import { apiRequest } from '@/lib/api';
+import { apiRequest, customerSession } from '@/lib/api';
 import { useRouter } from 'next/navigation';
 type Order = {
   id: string;
@@ -46,11 +46,13 @@ export function OrderHistory() {
     }
   }
   useEffect(() => {
-    if (!sessionStorage.getItem('pk-customer-token')) return;
-    setAuthenticated(true);
-    apiRequest<Order[]>('/v1/orders', {}, true)
-      .then(setOrders)
-      .catch((e) => setError(e instanceof Error ? e.message : 'Orders could not be loaded.'));
+    void customerSession().then((signedIn) => {
+      if (!signedIn) return;
+      setAuthenticated(true);
+      return apiRequest<Order[]>('/v1/orders', {}, true)
+        .then(setOrders)
+        .catch((e) => setError(e instanceof Error ? e.message : 'Orders could not be loaded.'));
+    });
   }, []);
   if (!authenticated)
     return (

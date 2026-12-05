@@ -1,7 +1,7 @@
 'use client';
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { adminRequest, adminToken } from '@/lib/api';
+import { adminRequest } from '@/lib/api';
 type Product = {
   id: string;
   name: string;
@@ -21,10 +21,6 @@ export default function InventoryPage() {
     setItems(await adminRequest<Product[]>('/v1/admin/inventory/low-stock'));
   }
   useEffect(() => {
-    if (!adminToken()) {
-      window.location.replace('/login');
-      return;
-    }
     load().catch((e) => setError(e instanceof Error ? e.message : 'Inventory could not load.'));
   }, []);
   async function adjust(event: FormEvent<HTMLFormElement>, item: Product) {

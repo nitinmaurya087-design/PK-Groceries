@@ -129,6 +129,35 @@ test('API integration: registration, admin authorization, categories, stock, car
   });
   assert.equal(customerLogin.response.status, 200);
   customerToken = customerLogin.body?.accessToken ?? '';
+  const browserLogin = await fetch(`${base}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000' },
+    body: JSON.stringify({ identifier: email, password: 'test-password-1234' }),
+  });
+  assert.equal(browserLogin.status, 200);
+  const browserPayload = (await browserLogin.json()) as ApiBody;
+  assert.equal(
+    browserPayload.accessToken,
+    undefined,
+    'browser login must not expose a bearer token',
+  );
+  const sessionCookie = browserLogin.headers.get('set-cookie') ?? '';
+  assert.match(sessionCookie, /HttpOnly/i);
+  assert.match(sessionCookie, /SameSite=Lax/i);
+  const cookieValue = sessionCookie.split(';', 1)[0] ?? '';
+  const me = await fetch(`${base}/api/v1/auth/me`, { headers: { Cookie: cookieValue } });
+  assert.equal(me.status, 200);
+  const blockedCsrf = await fetch(`${base}/api/v1/auth/logout`, {
+    method: 'POST',
+    headers: { Cookie: cookieValue },
+  });
+  assert.equal(blockedCsrf.status, 403);
+  const logout = await fetch(`${base}/api/v1/auth/logout`, {
+    method: 'POST',
+    headers: { Cookie: cookieValue, Origin: 'http://localhost:3000' },
+  });
+  assert.equal(logout.status, 200);
+  assert.match(logout.headers.get('set-cookie') ?? '', /Expires=Thu, 01 Jan 1970/i);
   const invalid = await request('/v1/auth/register', {
     method: 'POST',
     body: JSON.stringify({ name: 'x', email, phone, password: 'x' }),

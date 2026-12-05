@@ -1,7 +1,7 @@
 'use client';
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { adminRequest, adminToken } from '@/lib/api';
+import { adminRequest } from '@/lib/api';
 type Category = {
   id: string;
   name: string;
@@ -55,10 +55,6 @@ export default function ProductsPage() {
     setProducts(p);
   }
   useEffect(() => {
-    if (!adminToken()) {
-      window.location.replace('/login');
-      return;
-    }
     load().catch((e) =>
       setMessage(e instanceof Error ? e.message : 'Product list could not load.'),
     );

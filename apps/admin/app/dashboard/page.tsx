@@ -12,29 +12,44 @@ export default function Dashboard() {
     verifiedPaidSalesTodayPaise: number;
   } | null>(null);
   useEffect(() => {
-    const token = sessionStorage.getItem('pk-admin-token');
-    if (!token) {
-      window.location.replace('/login');
-      return;
-    }
-    fetch(`${api}/api/health/ready`)
-      .then(async (r) => {
-        if (!r.ok) {
-          setState('API is running but the database is not ready');
-          return;
-        }
-        setState('API and database connected');
-        const response = await fetch(`${api}/api/v1/admin/dashboard`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (response.status === 401 || response.status === 403) {
-          sessionStorage.removeItem('pk-admin-token');
+    fetch(`${api}/api/v1/auth/me`, { credentials: 'include', cache: 'no-store' })
+      .then(async (session) => {
+        if (!session.ok) {
           window.location.replace('/login');
-          return;
+          return null;
         }
-        if (response.ok) setMetrics(await response.json());
+        const user = await session.json();
+        if (user.role !== 'ADMIN' && user.role !== 'STAFF') {
+          window.location.replace('/login');
+          return null;
+        }
+        return true;
       })
-      .catch(() => setState('API unavailable. Start the API and database to load store data.'));
+      .then((signedIn) => {
+        if (!signedIn) return;
+        fetch(`${api}/api/health/ready`)
+          .then(async (r) => {
+            if (!r.ok) {
+              setState('API is running but the database is not ready');
+              return;
+            }
+            setState('API and database connected');
+            const response = await fetch(`${api}/api/v1/admin/dashboard`, {
+              credentials: 'include',
+              cache: 'no-store',
+            });
+            if (response.status === 401) {
+              window.location.replace('/login');
+              return;
+            }
+            if (response.status === 403) {
+              setState('This account does not have dashboard access.');
+              return;
+            }
+            if (response.ok) setMetrics(await response.json());
+          })
+          .catch(() => setState('API unavailable. Start the API and database to load store data.'));
+      });
   }, []);
   return (
     <div className="shell">

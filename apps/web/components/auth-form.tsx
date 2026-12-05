@@ -33,7 +33,8 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
         `${API_BASE}/api/v1/auth/${mode === 'register' ? 'register' : 'login'}`,
         {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'X-PK-Session': 'cookie' },
+          credentials: 'include',
           body: JSON.stringify(parsed.data),
         },
       );
@@ -44,7 +45,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'register' }) {
         );
         return;
       }
-      sessionStorage.setItem('pk-customer-token', result.accessToken);
+      sessionStorage.removeItem('pk-customer-token');
       window.location.assign('/cart');
     } catch {
       setMessage('Sign in is temporarily unavailable. Please try again.');

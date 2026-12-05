@@ -1,17 +1,13 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { adminRequest, adminToken } from '@/lib/api';
+import { adminRequest } from '@/lib/api';
 type Channel = { orders: number; salesPaise: number };
 type Report = { from: string; to: string; channels: { ONLINE: Channel; POS: Channel } };
 export default function ReportsPage() {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!adminToken()) {
-      window.location.replace('/login');
-      return;
-    }
     adminRequest<Report>('/v1/admin/reports/sales')
       .then(setReport)
       .catch((e) => setError(e instanceof Error ? e.message : 'Sales report could not load.'));

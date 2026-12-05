@@ -22,7 +22,8 @@ export default function Login() {
     try {
       const response = await fetch(`${api}/api/v1/auth/login`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-PK-Session': 'cookie' },
+        credentials: 'include',
         body: JSON.stringify(parsed.data),
       });
       const result = await response.json();
@@ -34,7 +35,7 @@ export default function Login() {
         setMessage('This account does not have store access.');
         return;
       }
-      sessionStorage.setItem('pk-admin-token', result.accessToken);
+      sessionStorage.removeItem('pk-admin-token');
       window.location.assign('/dashboard');
     } catch {
       setMessage('The sign-in service is unavailable. Start the API and database, then try again.');
