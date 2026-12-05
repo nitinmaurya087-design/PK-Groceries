@@ -165,12 +165,25 @@ This is the working implementation roadmap. A phase is marked complete only when
 
 ## Current checkpoint and next work
 
-- Verified starting Git state was clean `main` at `e7a5799` (`origin/main`); earlier `dcf8521` references above are historical application-foundation commits, not the current baseline.
+- Verified starting Git state for this implementation was clean `main` at `03f7044167cc8493767311113d226194fbeb7a86` (`origin/main`). Earlier SHA references in historical sections describe prior checkpoints and are not the current baseline.
 - Current database received only the additive `StoreSettings` migration. API/browser integration fixtures remove their unique test records and restore the prior settings row.
 - Verification: `pnpm typecheck`, `pnpm lint` plus standalone E2E lint, `pnpm test` (9 total passing), `pnpm format:check`, `pnpm build`, and Playwright Chromium (1 passing journey) passed. Prisma migration/client generation passed. Builds log caught API fetch errors while prerendering without a running API; production builds still completed successfully.
 - Docker Compose could not be tested because Docker is unavailable. Android was exported as a bundle but not installed or exercised on a device/emulator.
 - No actual store catalogue, products, prices, stock, delivery charges/pincodes, UPI QR, payment gateway, SMS/email/push provider, or deployment credentials are present. Delivery remains disabled unless an admin supplies and enables actual settings.
-- Known product gaps: browser bearer tokens remain in `sessionStorage`; no refresh/revocation or profile editing; native app has no delivery-address checkout; no real delivery checkout/UPI flow has been tested; no production backups/deployment, security scan, accessibility pass, notification provider, or concurrency stress tests.
-- Next implementation priority: browser session hardening, customer profile/native address delivery flow, and delivery checkout integration once real approved service areas/charges are supplied.
+- Known product gaps: browser sessions do not yet support refresh-token rotation or server-side revocation; customer profile editing is incomplete; native app has no delivery-address checkout; no real delivery checkout/UPI flow has been tested; no production backups/deployment, dependency/security scan, accessibility pass, notification provider, or concurrency stress tests.
+- Next implementation priority: implement revocable browser sessions and customer profile editing, then native address/delivery checkout with verified store settings.
 - Resume with: `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm format:check && pnpm build && pnpm exec playwright test`.
-- Latest verified implementation commit SHA: `cead70eb7de895f55c3720772c82b3585bc7d2d6`. This file records the verification state for that code commit; the following status-only commit contains this SHA update.
+
+## Phase 14 — Browser session security
+
+- [x] Customer and admin browser login/registration can request an HttpOnly `pk_session` cookie; browser responses omit bearer tokens. Expo continues to receive bearer tokens for secure native storage.
+- [x] Cookie sessions use `HttpOnly`, `SameSite=Lax`, `/api` path, one-hour max age, and `Secure` in production.
+- [x] API auth guard accepts the browser cookie and checks the current user’s active state and role from the database. Cookie-authenticated state-changing requests require an exact configured Origin match; bearer-authenticated native/API requests retain their existing behavior.
+- [x] Add `/v1/auth/me` for session restoration and `/v1/auth/logout` to clear the browser cookie; move web/admin authenticated calls and UI session checks away from `sessionStorage` bearer credentials.
+- [x] Extend API integration and Chromium journey checks for HttpOnly cookie attributes, absence of browser bearer tokens, cookie-authenticated identity, CSRF Origin rejection, and cookie clearing.
+
+**Verification for this phase:** `pnpm typecheck`, `pnpm lint`, `pnpm test` (9 total: 5 shared schema, 3 pricing, 1 API integration), `pnpm format:check`, `pnpm build`, and `pnpm exec playwright test` (1 Chromium journey) passed. Production builds include Expo Android JS export; no physical device was tested. The build emitted existing Next.js plugin warnings and expected API connection-refused logs while statically rendering pages without an API server; builds completed successfully.
+
+**Remaining security limitation:** logout clears the browser cookie but does not revoke a copied JWT server-side; JWTs expire after one hour. Refresh rotation/revocation and rate-limit/proxy configuration review remain. No claim of production readiness is made.
+
+- Latest verified implementation commit SHA: `6335fe6933dd007d3361065904c0ae500bacbbfd`. A following status-only commit records this verified code SHA; the final Git HEAD is reported separately after pushing.
