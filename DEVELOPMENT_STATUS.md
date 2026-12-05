@@ -161,11 +161,11 @@ This is the working implementation roadmap. A phase is marked complete only when
 - [x] Keep demo products out of cart/order/POS, visibly label them, and block their UI actions.
 - [x] Run workspace typecheck, lint, API/shared tests, format check, web/admin/API/Android production builds, and Playwright Chromium.
 
-**Remaining security work:** move browser tokens out of `sessionStorage` to HttpOnly cookies or a backend-for-frontend, implement refresh/revocation and CSRF strategy, run dependency/security scanning, and perform production proxy/rate-limit configuration review.
+**At the Phase 13 checkpoint, remaining:** browser session hardening, refresh/revocation, dependency/security scanning, and production proxy/rate-limit review. The browser-cookie portion was completed in Phase 14 and persistent session management is recorded in Phase 15 below.
 
 ## Current checkpoint and next work
 
-- Verified starting Git state for this implementation was clean `main` at `03f7044167cc8493767311113d226194fbeb7a86` (`origin/main`). Earlier SHA references in historical sections describe prior checkpoints and are not the current baseline.
+- Phase 14 began at clean `main` SHA `03f7044167cc8493767311113d226194fbeb7a86`. Phase 15 verified the requested baseline was clean `main` at `92d4fc6cd4568f75c5c098e099043f372ab2aac7`, equal to `origin/main`.
 - Current database received only the additive `StoreSettings` migration. API/browser integration fixtures remove their unique test records and restore the prior settings row.
 - Verification: `pnpm typecheck`, `pnpm lint` plus standalone E2E lint, `pnpm test` (9 total passing), `pnpm format:check`, `pnpm build`, and Playwright Chromium (1 passing journey) passed. Prisma migration/client generation passed. Builds log caught API fetch errors while prerendering without a running API; production builds still completed successfully.
 - Docker Compose could not be tested because Docker is unavailable. Android was exported as a bundle but not installed or exercised on a device/emulator.
@@ -184,6 +184,28 @@ This is the working implementation roadmap. A phase is marked complete only when
 
 **Verification for this phase:** `pnpm typecheck`, `pnpm lint`, `pnpm test` (9 total: 5 shared schema, 3 pricing, 1 API integration), `pnpm format:check`, `pnpm build`, and `pnpm exec playwright test` (1 Chromium journey) passed. Production builds include Expo Android JS export; no physical device was tested. The build emitted existing Next.js plugin warnings and expected API connection-refused logs while statically rendering pages without an API server; builds completed successfully.
 
-**Remaining security limitation:** logout clears the browser cookie but does not revoke a copied JWT server-side; JWTs expire after one hour. Refresh rotation/revocation and rate-limit/proxy configuration review remain. No claim of production readiness is made.
+**At the Phase 14 checkpoint, remaining:** logout cleared cookies but did not revoke copied JWTs; Phase 15 below replaces that stateless behavior with persistent revocable sessions and 10-minute access tokens.
 
 - Latest verified implementation commit SHA: `6335fe6933dd007d3361065904c0ae500bacbbfd`. A following status-only commit records this verified code SHA; the final Git HEAD is reported separately after pushing.
+
+## Phase 15 — Persistent sessions, account management, and mobile delivery
+
+- [x] Add additive Prisma `AuthSession` and `SessionRefreshToken` tables with per-device UUID session IDs, refresh-token families, expiry/revocation timestamps, user-agent/IP metadata, and lookup indexes. Refresh-token values are never stored; only SHA-256 hashes are persisted.
+- [x] Issue 10-minute access JWTs linked to session IDs and 30-day refresh tokens for browser and Expo login/registration.
+- [x] Rotate refresh tokens on use. Concurrent requests in a 10-second window return a conflict without burning the session; replay of a consumed token after that window revokes its family. The auth guard checks the session, expiry, user active state, and current role on each protected request.
+- [x] Add browser refresh/access HttpOnly cookies with `/api/v1/auth` and `/api` paths respectively; preserve secure production and SameSite settings; require configured Origin for cookie refresh and all cookie-authenticated writes. Expo stores both tokens in SecureStore and refreshes bearer sessions through a single-flight client path.
+- [x] Add current-session logout, logout-all, safe session/device listing, individual device revocation, safe profile updates, current-password checks for contact changes, and password changes that revoke other devices.
+- [x] Add Android saved-address create/list/default/delete and profile/session/password controls. Checkout now supports configured pickup or delivery, address selection, pincode/serviceability/minimum/charge display, and server-validated order creation. Delivery remains unavailable until configured in store settings.
+- [x] Add normalized API exception responses (`code`, `message`, `requestId`) and `X-Request-Id`; map checkout/POS serialization conflicts to `409`.
+- [x] Expand API and browser coverage for bearer and cookie sessions, hashed refresh persistence, token rotation, malformed/expired/reused token rejection, concurrent refresh, session revocation, cookie CSRF/origin checks, profile/contact/password updates, addresses, configured delivery charges, duplicate concurrent checkout and browser account/device/address flows.
+- [x] Document session contracts, endpoints, token lifetimes, migration command, environment variables, and known limitations in README and this status file.
+
+**Migration:** created and applied locally without data reset: `packages/database/prisma/migrations/20261205160152_add_auth_sessions/migration.sql`. It adds `AuthSession`, `SessionRefreshToken`, their indexes, and cascading relations. No existing migration was modified.
+
+**Verification:** `pnpm typecheck`, `pnpm lint`, `pnpm test` (9 tests: 5 shared schemas, 3 pricing, 1 expanded API integration journey), `pnpm format:check`, `pnpm exec dotenv run -f .env -- pnpm --filter @pk-groceries/database exec prisma validate`, `pnpm build` (web, admin, API, Expo Android JS bundle), and `pnpm exec playwright test` (1 Chromium customer/admin journey) passed. Playwright covers browser token refresh, account editing, device listing, saved-address creation, shopping, pickup checkout, order processing, and POS. The API integration also checks delivery pricing, expiry, reuse revocation, contact/password changes, and concurrent checkout inventory consistency.
+
+**Remaining / manual verification:** Android was bundled, not installed on an emulator or physical device. HTTPS cookie behavior, native SecureStore refresh, real 30-day expiry, production multi-instance refresh concurrency, and owner-configured delivery were not manually exercised. A 10-second replay grace resolves legitimate concurrent refresh calls with `409`; use the latest rotated token to retry. Expired refresh-token history currently needs a retention/cleanup job. No contact verification provider, deployment secret configuration, payment provider, measured load test, backup/restore drill, or production proxy review has been completed. This work is not a production-readiness certification.
+
+**Next priority:** add retention cleanup and production proxy/security configuration validation for sessions, then test refresh and delivery flows on an Android emulator/device using owner-confirmed delivery settings.
+
+- Latest verified implementation commit SHA: `004734b4e58c6da036a9c7e1f1ac2e38ed4012bd`. The following status-only commit records this code SHA. Final Git HEAD is reported separately after the push.
