@@ -9,7 +9,7 @@ This is the working implementation roadmap. A phase is marked complete only when
 - [x] Read `README.md` and `docs/PROJECT_BRIEF.md`.
 - [x] Confirm the existing GitHub `main` branch and origin.
 - [x] Establish the implementation checkpoint and acceptance criteria in this file.
-- [ ] Commit and push this application foundation to `main`.
+- [x] Commit and push the application foundation to `main` (`dcf8521`).
 
 **Acceptance criteria:** the changes are committed, the push is verified against `origin/main`, and the working tree is clean.
 
@@ -107,7 +107,7 @@ This is the working implementation roadmap. A phase is marked complete only when
 
 ## Current checkpoint and next work
 
-- Working branch: `main`; the repository currently has the prior documentation commit plus uncommitted application implementation.
+- Working branch: `main`; application foundation commit `dcf8521` has been pushed to `origin/main`.
 - Local `.env` is ignored and points to a new local `pk_groceries` database. Delivery is disabled in local settings; the environment-specific admin bootstrap account is held in that ignored file.
 - The repository contains demo data only, no actual store catalogue/images/prices/stock, and no actual delivery zones/charges, UPI QR, SMS/email/push providers, or payment gateway credentials.
 - Next implementation focus: category and delivery-settings admin UI, customer account/address management and cancellation/reorder, browser/API integration test coverage, and remaining Android browse/checkout screens.
