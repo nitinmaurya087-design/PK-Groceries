@@ -6,7 +6,7 @@ type Cart = {
   items: Array<{
     id: string;
     quantity: number;
-    product: { name: string; pricePaise: number; stockQty: number };
+    product: { name: string; pricePaise: number; stockQty: number; isDemo: boolean };
   }>;
 };
 export default function CheckoutScreen() {
@@ -76,7 +76,9 @@ export default function CheckoutScreen() {
           disabled={
             busy ||
             !cart.items.length ||
-            !cart.items.every((item) => item.product.stockQty >= item.quantity)
+            !cart.items.every(
+              (item) => !item.product.isDemo && item.product.stockQty >= item.quantity,
+            )
           }
           onPress={place}
           style={s.button}

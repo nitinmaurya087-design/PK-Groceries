@@ -23,6 +23,10 @@ export async function apiRequest<T>(
       typeof payload.message === 'string'
         ? payload.message
         : `Request failed (${response.status}).`;
+    if (response.status === 401 && typeof window !== 'undefined') {
+      window.sessionStorage.removeItem('pk-customer-token');
+      if (window.location.pathname !== '/login') window.location.assign('/login');
+    }
     throw new Error(message);
   }
   return payload as T;

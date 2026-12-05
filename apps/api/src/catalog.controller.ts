@@ -22,7 +22,7 @@ export class CatalogController {
   }
   @Get('products/:slug') product(@Param('slug') slug: string) {
     return this.prisma.product.findFirst({
-      where: { slug, isActive: true },
+      where: { slug, isActive: true, category: { isActive: true } },
       include: { category: { select: { id: true, name: true, slug: true } } },
     });
   }
@@ -34,6 +34,7 @@ export class CatalogController {
     const { q, categoryId, page, pageSize } = parsed.data;
     const where = {
       isActive: true,
+      category: { isActive: true },
       ...(categoryId ? { categoryId } : {}),
       ...(q ? { name: { contains: q, mode: 'insensitive' as const } } : {}),
     };

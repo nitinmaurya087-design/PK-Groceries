@@ -2,7 +2,15 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiRequest } from '@/lib/api';
-export function AddToCart({ productId, stockQty }: { productId: string; stockQty: number }) {
+export function AddToCart({
+  productId,
+  stockQty,
+  isDemo,
+}: {
+  productId: string;
+  stockQty: number;
+  isDemo: boolean;
+}) {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
@@ -25,6 +33,12 @@ export function AddToCart({ productId, stockQty }: { productId: string; stockQty
       setBusy(false);
     }
   }
+  if (isDemo)
+    return (
+      <p className="demo">
+        Demo listing. The store must verify this product before it can be ordered.
+      </p>
+    );
   if (stockQty < 1)
     return <p className="apierror">Currently unavailable. The store has not confirmed stock.</p>;
   if (!authenticated)

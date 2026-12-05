@@ -25,6 +25,10 @@ type Config = {
   upiEnabled: boolean;
   deliveryChargePaise: number | null;
   payAtStoreEnabled: boolean;
+  pickupEnabled: boolean;
+  minimumOrderPaise: number;
+  serviceablePincodes: string[];
+  upiQrImageUrl: string | null;
 };
 export function CheckoutForm() {
   const router = useRouter();
@@ -140,10 +144,12 @@ export function CheckoutForm() {
         <label style={{ display: 'block', padding: '12px 0' }}>
           <input
             type="radio"
+            disabled={!config?.pickupEnabled}
             checked={method === 'PAY_AT_STORE'}
             onChange={() => setMethod('PAY_AT_STORE')}
           />{' '}
-          &nbsp;Pay at store · collect your order in person
+          &nbsp;Pay at store · collect your order in person{' '}
+          {!config?.pickupEnabled && '(unavailable)'}
         </label>
         <label
           style={{
@@ -182,6 +188,7 @@ export function CheckoutForm() {
                   onChange={() => setAddressId(a.id)}
                 />{' '}
                 &nbsp;{a.label}: {a.line1}, {a.locality}, {a.city} – {a.postalCode}
+                {config?.serviceablePincodes.includes(a.postalCode) ? '' : ' · not serviceable'}
               </label>
             ))}
             <form onSubmit={saveAddress} className="address-form">
@@ -194,6 +201,7 @@ export function CheckoutForm() {
               <input
                 name="postalCode"
                 required
+                pattern="[0-9]{6}"
                 minLength={6}
                 maxLength={6}
                 placeholder="6-digit pincode"
@@ -206,6 +214,20 @@ export function CheckoutForm() {
               </p>
             )}
           </>
+        )}
+        {method === 'UPI_MANUAL' && config?.upiQrImageUrl && (
+          <div className="panel">
+            <h3>Pay by UPI</h3>
+            <img
+              src={config.upiQrImageUrl}
+              alt="Store UPI payment QR code"
+              style={{ width: 220, maxWidth: '100%' }}
+            />
+            <p>
+              After paying, keep the UPI reference. Your order remains pending until store staff
+              verify the payment.
+            </p>
+          </div>
         )}
         {message && (
           <p role="alert" className="apierror">
@@ -227,6 +249,16 @@ export function CheckoutForm() {
         <p>
           Subtotal <strong>₹{(subtotal / 100).toFixed(2)}</strong>
         </p>
+        {method !== 'PAY_AT_STORE' && (
+          <p>
+            Delivery <strong>₹{((config?.deliveryChargePaise ?? 0) / 100).toFixed(2)}</strong>
+          </p>
+        )}
+        {method !== 'PAY_AT_STORE' && subtotal < (config?.minimumOrderPaise ?? 0) && (
+          <p role="alert" className="apierror">
+            Delivery minimum is ₹{((config?.minimumOrderPaise ?? 0) / 100).toFixed(2)}.
+          </p>
+        )}
         <small>
           Taxes and delivery are confirmed by the store. Checkout rechecks stock and current prices.
         </small>
@@ -237,8 +269,15 @@ export function CheckoutForm() {
             disabled={
               busy ||
               !config ||
+              (method === 'PAY_AT_STORE' && !config.pickupEnabled) ||
               !cart.items.every((x) => x.product.stockQty >= x.quantity) ||
-              (method !== 'PAY_AT_STORE' && (!config.deliveryEnabled || !addressId))
+              (method !== 'PAY_AT_STORE' &&
+                (!config.deliveryEnabled ||
+                  !addressId ||
+                  !addresses.find(
+                    (a) => a.id === addressId && config.serviceablePincodes.includes(a.postalCode),
+                  ) ||
+                  subtotal < config.minimumOrderPaise))
             }
             onClick={placeOrder}
           >

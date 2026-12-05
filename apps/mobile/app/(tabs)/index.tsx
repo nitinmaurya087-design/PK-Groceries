@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  TextInput,
+} from 'react-native';
 import { useRouter } from 'expo-router';
 import { apiRequest, getToken } from '../../lib/api';
 type Product = {
@@ -9,6 +17,7 @@ type Product = {
   unitLabel: string;
   stockQty: number;
   isDemo: boolean;
+  slug: string;
 };
 export default function HomeScreen() {
   const router = useRouter();
@@ -16,6 +25,7 @@ export default function HomeScreen() {
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState('');
+  const [query, setQuery] = useState('');
   useEffect(() => {
     apiRequest<{ items: Product[] }>('/v1/products?pageSize=8')
       .then((result) => {
@@ -25,6 +35,10 @@ export default function HomeScreen() {
       .catch(() => setState('error'));
   }, []);
   async function add(item: Product) {
+    if (item.isDemo) {
+      setNotice('Demo listing: the store must verify this product before it can be ordered.');
+      return;
+    }
     if (!(await getToken())) {
       router.push('/auth/login');
       return;
@@ -44,6 +58,18 @@ export default function HomeScreen() {
       setBusy('');
     }
   }
+  async function search() {
+    setState('loading');
+    try {
+      const result = await apiRequest<{ items: Product[] }>(
+        `/v1/products?q=${encodeURIComponent(query)}&pageSize=24`,
+      );
+      setItems(result.items);
+      setState('ready');
+    } catch {
+      setState('error');
+    }
+  }
   return (
     <ScrollView style={s.page} contentContainerStyle={s.content}>
       <Text style={s.kicker}>MUSAFIRKHANA · AMETHI</Text>
@@ -51,6 +77,19 @@ export default function HomeScreen() {
       <Text style={s.body}>
         Your neighbourhood grocery store, open every day from 6 AM to 10 PM.
       </Text>
+      <View style={s.searchRow}>
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          onSubmitEditing={search}
+          returnKeyType="search"
+          placeholder="Search groceries"
+          style={s.search}
+        />
+        <Pressable style={s.searchButton} onPress={search}>
+          <Text style={s.buttonText}>Search</Text>
+        </Pressable>
+      </View>
       <View style={s.banner}>
         <Text style={s.bannerText}>Good groceries.{'\n'}Right around here.</Text>
         <Text style={s.leaf}>✳</Text>
@@ -77,15 +116,28 @@ export default function HomeScreen() {
             ₹{(item.pricePaise / 100).toFixed(2)} · {item.unitLabel}
           </Text>
           <Text style={s.stock}>
-            {item.stockQty > 0 ? 'Stock listed; confirm with store' : 'Unavailable'}
+            {item.isDemo
+              ? 'DEMO · not verified for sale'
+              : item.stockQty > 0
+                ? 'Available'
+                : 'Unavailable'}
           </Text>
+          <Pressable onPress={() => router.push(`/products/${item.slug}`)}>
+            <Text style={s.detailLink}>View details →</Text>
+          </Pressable>
           <Pressable
-            disabled={item.stockQty < 1 || busy === item.id}
+            disabled={item.stockQty < 1 || item.isDemo || busy === item.id}
             onPress={() => add(item)}
             style={[s.button, (item.stockQty < 1 || busy === item.id) && s.disabled]}
           >
             <Text style={s.buttonText}>
-              {busy === item.id ? 'Adding…' : item.stockQty < 1 ? 'Unavailable' : 'Add to cart'}
+              {busy === item.id
+                ? 'Adding…'
+                : item.isDemo
+                  ? 'Demo · unavailable'
+                  : item.stockQty < 1
+                    ? 'Unavailable'
+                    : 'Add to cart'}
             </Text>
           </Pressable>
         </View>
@@ -134,4 +186,15 @@ const s = StyleSheet.create({
   },
   buttonText: { color: 'white', fontWeight: '700' },
   disabled: { backgroundColor: '#8d998f' },
+  searchRow: { flexDirection: 'row', gap: 8, marginTop: 18 },
+  search: {
+    flex: 1,
+    backgroundColor: 'white',
+    borderWidth: 1,
+    borderColor: '#dce4dc',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+  },
+  searchButton: { backgroundColor: '#18683c', borderRadius: 10, padding: 12 },
+  detailLink: { color: '#18683c', fontWeight: '700', marginTop: 10 },
 });

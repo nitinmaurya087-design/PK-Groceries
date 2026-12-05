@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../../lib/api';
-import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, StyleSheet, Text, View, Pressable } from 'react-native';
+import { useRouter } from 'expo-router';
 type Category = { id: string; name: string; isDemo: boolean };
 export default function CategoriesScreen() {
+  const router = useRouter();
   const [items, setItems] = useState<Category[]>([]);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -22,10 +24,10 @@ export default function CategoriesScreen() {
           data={items}
           keyExtractor={(x) => x.id}
           renderItem={({ item }) => (
-            <View style={s.row}>
+            <Pressable style={s.row} onPress={() => router.push(`/search?categoryId=${item.id}`)}>
               <Text style={s.item}>{item.name}</Text>
               {item.isDemo && <Text style={s.demo}>DEMO</Text>}
-            </View>
+            </Pressable>
           )}
         />
       )}

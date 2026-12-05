@@ -62,6 +62,16 @@ model User {
   @@index([role, isActive])
 }
 
+model StoreSettings {
+  id                    Int      @id @default(1)
+  serviceablePincodes   String[] @default([])
+  deliveryChargePaise   Int      @default(0)
+  minimumOrderPaise     Int      @default(0)
+  pickupEnabled         Boolean  @default(true)
+  deliveryEnabled       Boolean  @default(false)
+  updatedAt             DateTime @updatedAt
+}
+
 model Address {
   id         String   @id @default(cuid())
   userId     String

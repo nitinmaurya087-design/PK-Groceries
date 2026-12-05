@@ -33,25 +33,103 @@ export class OrdersController {
       include: { items: true, events: { orderBy: { createdAt: 'asc' } } },
     });
   }
+  @Post(':id/cancel') async cancel(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id, userId: user.sub },
+        include: { items: true },
+      });
+      if (!order) throw new BadRequestException('Order not found.');
+      if (!['PENDING', 'CONFIRMED'].includes(order.status) || order.paymentStatus === 'PAID')
+        throw new ConflictException(
+          'This order can no longer be cancelled online. Contact the store for help.',
+        );
+      const changed = await tx.order.updateMany({
+        where: { id, userId: user.sub, status: order.status, paymentStatus: { not: 'PAID' } },
+        data: { status: 'CANCELLED' },
+      });
+      if (changed.count !== 1)
+        throw new ConflictException('Order changed while cancelling. Refresh and try again.');
+      for (const item of order.items) {
+        await tx.product.update({
+          where: { id: item.productId },
+          data: { stockQty: { increment: item.quantity } },
+        });
+        await tx.stockMovement.create({
+          data: {
+            productId: item.productId,
+            quantity: item.quantity,
+            reason: `CUSTOMER_ORDER_CANCELLED:${user.sub}`,
+            referenceId: order.orderNumber,
+          },
+        });
+      }
+      await tx.orderEvent.create({
+        data: {
+          orderId: id,
+          status: 'CANCELLED',
+          note: 'Cancelled by customer before fulfilment.',
+        },
+      });
+      return { id, status: 'CANCELLED' };
+    });
+  }
+
+  @Post(':id/reorder') async reorder(@CurrentUser() user: AuthUser, @Param('id') id: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findFirst({
+        where: { id, userId: user.sub },
+        include: { items: true },
+      });
+      if (!order) throw new BadRequestException('Order not found.');
+      const cart = await tx.cart.upsert({
+        where: { userId: user.sub },
+        update: {},
+        create: { userId: user.sub },
+      });
+      const added: string[] = [];
+      const unavailable: string[] = [];
+      for (const item of order.items) {
+        const product = await tx.product.findFirst({
+          where: { id: item.productId, isActive: true, isDemo: false },
+        });
+        if (!product || product.stockQty < 1) {
+          unavailable.push(item.productName);
+          continue;
+        }
+        const previous = await tx.cartItem.findUnique({
+          where: { cartId_productId: { cartId: cart.id, productId: product.id } },
+        });
+        const quantity = Math.min(product.stockQty, (previous?.quantity ?? 0) + item.quantity);
+        await tx.cartItem.upsert({
+          where: { cartId_productId: { cartId: cart.id, productId: product.id } },
+          update: { quantity },
+          create: { cartId: cart.id, productId: product.id, quantity },
+        });
+        added.push(product.name);
+      }
+      return { cartId: cart.id, added, unavailable };
+    });
+  }
   @Post() async create(@CurrentUser() user: AuthUser, @Body() body: unknown) {
     const parsed = createOrderSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const input = parsed.data;
+    const settings = await this.prisma.storeSettings.findUnique({ where: { id: 1 } });
+    if (input.paymentMethod === 'PAY_AT_STORE' && settings?.pickupEnabled === false)
+      throw new ServiceUnavailableException('Pickup is currently unavailable.');
     const requiresDelivery = input.paymentMethod !== 'PAY_AT_STORE';
     let deliveryPaise = 0;
     if (requiresDelivery) {
-      const serviceable = (process.env.DELIVERY_ENABLED ?? 'false').toLowerCase() === 'true';
-      const pincodes = (process.env.DELIVERY_PINCODES ?? '')
-        .split(',')
-        .map((value) => value.trim())
-        .filter(Boolean);
+      const serviceable = settings?.deliveryEnabled === true;
+      const pincodes = settings?.serviceablePincodes ?? [];
       if (!serviceable || pincodes.length === 0)
         throw new ServiceUnavailableException(
           'Delivery checkout is not configured yet. Please contact the store.',
         );
       if (input.paymentMethod === 'UPI_MANUAL' && !process.env.UPI_QR_IMAGE_URL)
         throw new ServiceUnavailableException('Manual UPI payment is not configured yet.');
-      deliveryPaise = Number(process.env.DELIVERY_CHARGE_PAISE ?? '0');
+      deliveryPaise = settings?.deliveryChargePaise ?? 0;
       if (!Number.isSafeInteger(deliveryPaise) || deliveryPaise < 0)
         throw new ServiceUnavailableException('Store delivery settings are invalid.');
     }
@@ -63,10 +141,7 @@ export class OrdersController {
     if (
       address &&
       requiresDelivery &&
-      !(process.env.DELIVERY_PINCODES ?? '')
-        .split(',')
-        .map((value) => value.trim())
-        .includes(address.postalCode)
+      !(settings?.serviceablePincodes ?? []).includes(address.postalCode)
     ) {
       throw new BadRequestException('The selected pincode is not currently serviceable.');
     }
@@ -83,6 +158,8 @@ export class OrdersController {
     const subtotalPaise = calculateSubtotalPaise(
       cart.items.map(({ product, quantity }) => ({ pricePaise: product.pricePaise, quantity })),
     );
+    if (requiresDelivery && subtotalPaise < (settings?.minimumOrderPaise ?? 0))
+      throw new BadRequestException('Your order is below the store minimum for delivery.');
     if (!Number.isSafeInteger(subtotalPaise + deliveryPaise))
       throw new BadRequestException('Order total exceeds the supported amount.');
     const orderNumber = `PK-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 8).toUpperCase()}`;

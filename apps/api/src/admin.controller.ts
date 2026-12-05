@@ -22,8 +22,10 @@ export class AdminController {
     const parsed = productInputSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const input = parsed.data;
-    const category = await this.prisma.category.findUnique({ where: { id: input.categoryId } });
-    if (!category) throw new BadRequestException('Choose an existing category.');
+    const category = await this.prisma.category.findFirst({
+      where: { id: input.categoryId, isActive: true },
+    });
+    if (!category) throw new BadRequestException('Choose an active category.');
     const slug = `${input.name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
@@ -63,8 +65,8 @@ export class AdminController {
       );
     if (
       parsed.data.categoryId &&
-      !(await this.prisma.category.findUnique({
-        where: { id: parsed.data.categoryId },
+      !(await this.prisma.category.findFirst({
+        where: { id: parsed.data.categoryId, isActive: true },
         select: { id: true },
       }))
     )
@@ -88,13 +90,14 @@ export class AdminController {
   @Post('categories') async createCategory(@Body() body: unknown) {
     const parsed = categoryInputSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
-    const { description, parentId, ...fields } = parsed.data;
+    const { description, parentId, imageUrl, ...fields } = parsed.data;
     try {
       return await this.prisma.category.create({
         data: {
           ...fields,
           ...(description ? { description } : {}),
-          ...(parentId ? { parentId } : {}),
+          ...(imageUrl ? { imageUrl } : {}),
+          ...(parentId ? { parent: { connect: { id: parentId } } } : {}),
         },
       });
     } catch (error) {
@@ -112,6 +115,15 @@ export class AdminController {
     const update = Object.fromEntries(
       Object.entries(parsed.data).filter(([, value]) => value !== undefined),
     ) as Prisma.CategoryUncheckedUpdateInput;
+    if (
+      parsed.data.parentId &&
+      (parsed.data.parentId === id ||
+        !(await this.prisma.category.findUnique({
+          where: { id: parsed.data.parentId },
+          select: { id: true },
+        })))
+    )
+      throw new BadRequestException('Choose an existing parent category other than this category.');
     try {
       return await this.prisma.category.update({ where: { id }, data: update });
     } catch (error) {
@@ -128,7 +140,7 @@ export class AdminController {
       this.prisma.product.count({ where: { isActive: true } }),
       this.prisma.user.count({ where: { role: 'CUSTOMER', isActive: true } }),
       this.prisma.product.findMany({
-        where: { isActive: true },
+        where: { isActive: true, isDemo: false },
         select: { stockQty: true, lowStockAt: true },
       }),
       this.prisma.order.aggregate({

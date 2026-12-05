@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  deliverySettingsSchema,
   loginSchema,
   passwordSchema,
   phoneSchema,
@@ -40,5 +41,27 @@ describe('shared request schemas', () => {
   });
   it('rejects empty credentials without inventing an auth result', () => {
     assert.equal(loginSchema.safeParse({ identifier: '', password: '' }).success, false);
+  });
+  it('requires a configured service area before delivery can be enabled', () => {
+    assert.equal(
+      deliverySettingsSchema.safeParse({
+        serviceablePincodes: [],
+        deliveryChargePaise: 0,
+        minimumOrderPaise: 0,
+        pickupEnabled: true,
+        deliveryEnabled: true,
+      }).success,
+      false,
+    );
+    assert.deepEqual(
+      deliverySettingsSchema.parse({
+        serviceablePincodes: ['227813', '227813'],
+        deliveryChargePaise: 0,
+        minimumOrderPaise: 0,
+        pickupEnabled: true,
+        deliveryEnabled: true,
+      }).serviceablePincodes,
+      ['227813'],
+    );
   });
 });

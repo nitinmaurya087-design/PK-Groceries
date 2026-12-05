@@ -7,7 +7,7 @@ type Cart = {
     id: string;
     quantity: number;
     productId: string;
-    product: { name: string; pricePaise: number; stockQty: number };
+    product: { name: string; pricePaise: number; stockQty: number; isDemo: boolean };
   }>;
 };
 export default function CartScreen() {
@@ -38,6 +38,23 @@ export default function CartScreen() {
       setCart((c) => (c ? { ...c, items: c.items.filter((i) => i.productId !== productId) } : c));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Item could not be removed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function changeQuantity(productId: string, quantity: number) {
+    setBusy(true);
+    setError('');
+    try {
+      await apiRequest(
+        '/v1/cart/items',
+        { method: 'PATCH', body: JSON.stringify({ productId, quantity }) },
+        true,
+      );
+      const next = await apiRequest<Cart>('/v1/cart', {}, true);
+      setCart(next);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Quantity could not be changed.');
     } finally {
       setBusy(false);
     }
@@ -80,14 +97,45 @@ export default function CartScreen() {
               <Text style={s.body}>
                 ₹{((item.product.pricePaise * item.quantity) / 100).toFixed(2)}
               </Text>
+              {item.product.isDemo && (
+                <Text style={s.error}>Demo listing · remove before checkout</Text>
+              )}
               <Pressable disabled={busy} onPress={() => remove(item.productId)}>
                 <Text style={s.link}>Remove</Text>
               </Pressable>
+              <View style={s.stepper}>
+                <Pressable
+                  accessibilityLabel={`Decrease ${item.product.name}`}
+                  disabled={busy}
+                  onPress={() => changeQuantity(item.productId, item.quantity - 1)}
+                >
+                  <Text style={s.stepperButton}>−</Text>
+                </Pressable>
+                <Text>{item.quantity}</Text>
+                <Pressable
+                  accessibilityLabel={`Increase ${item.product.name}`}
+                  disabled={busy || item.quantity >= item.product.stockQty}
+                  onPress={() => changeQuantity(item.productId, item.quantity + 1)}
+                >
+                  <Text style={s.stepperButton}>+</Text>
+                </Pressable>
+              </View>
             </View>
           ))}
           <Text style={s.total}>Estimated subtotal ₹{(total / 100).toFixed(2)}</Text>
           <Text style={s.body}>Server rechecks prices and available stock at checkout.</Text>
-          <Pressable style={s.button} onPress={() => router.push('/checkout')}>
+          <Pressable
+            disabled={cart.items.some(
+              (item) => item.product.isDemo || item.product.stockQty < item.quantity,
+            )}
+            style={[
+              s.button,
+              cart.items.some(
+                (item) => item.product.isDemo || item.product.stockQty < item.quantity,
+              ) && s.disabled,
+            ]}
+            onPress={() => router.push('/checkout')}
+          >
             <Text style={s.buttonText}>Checkout</Text>
           </Pressable>
         </>
@@ -113,4 +161,7 @@ const s = StyleSheet.create({
   },
   buttonText: { color: 'white', fontWeight: '700' },
   error: { color: '#994b27', padding: 20 },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 18, marginTop: 10 },
+  stepperButton: { fontSize: 20, color: '#18683c', fontWeight: '800', paddingHorizontal: 8 },
+  disabled: { backgroundColor: '#8d998f' },
 });

@@ -28,6 +28,7 @@ export async function apiRequest<T>(
       body && typeof body === 'object' && 'message' in body && typeof body.message === 'string'
         ? body.message
         : `Request failed (${response.status}).`;
+    if (response.status === 401 && authenticated) await clearToken();
     throw new Error(message);
   }
   return body as T;

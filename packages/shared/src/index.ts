@@ -47,7 +47,29 @@ export const categoryInputSchema = z.object({
   description: z.string().trim().max(500).optional(),
   parentId: z.string().cuid().optional(),
   isActive: z.boolean().default(true),
+  imageUrl: z.string().url().max(500).optional(),
+  sortOrder: z.number().int().min(0).max(100000).default(0),
 });
+export const deliverySettingsSchema = z
+  .object({
+    serviceablePincodes: z
+      .array(z.string().regex(/^\d{6}$/))
+      .max(100)
+      .transform((values) => [...new Set(values)]),
+    deliveryChargePaise: z.number().int().min(0).max(100_000_000),
+    minimumOrderPaise: z.number().int().min(0).max(100_000_000),
+    pickupEnabled: z.boolean(),
+    deliveryEnabled: z.boolean(),
+  })
+  .superRefine((settings, context) => {
+    if (settings.deliveryEnabled && settings.serviceablePincodes.length === 0) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['serviceablePincodes'],
+        message: 'Add at least one serviceable pincode before enabling delivery.',
+      });
+    }
+  });
 export const productInputSchema = z.object({
   name: z.string().trim().min(2).max(150),
   categoryId: z.string().cuid(),
@@ -67,6 +89,10 @@ export const productUpdateSchema = productInputSchema
 export const addCartItemSchema = z.object({
   productId: z.string().cuid(),
   quantity: z.number().int().min(1).max(99),
+});
+export const setCartItemSchema = z.object({
+  productId: z.string().cuid(),
+  quantity: z.number().int().min(0).max(99),
 });
 export const posSaleSchema = z.object({
   items: z.array(addCartItemSchema).min(1).max(50),
@@ -94,9 +120,11 @@ export type LoginInput = z.infer<typeof loginSchema>;
 export type ProductQuery = z.infer<typeof productQuerySchema>;
 export type AddressInput = z.infer<typeof addressSchema>;
 export type CategoryInput = z.infer<typeof categoryInputSchema>;
+export type DeliverySettingsInput = z.infer<typeof deliverySettingsSchema>;
 export type ProductInput = z.infer<typeof productInputSchema>;
 export type ProductUpdateInput = z.infer<typeof productUpdateSchema>;
 export type AddCartItemInput = z.infer<typeof addCartItemSchema>;
+export type SetCartItemInput = z.infer<typeof setCartItemSchema>;
 export type PosSaleInput = z.infer<typeof posSaleSchema>;
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type UserRole = 'CUSTOMER' | 'STAFF' | 'ADMIN';

@@ -13,6 +13,7 @@ type Cart = {
       pricePaise: number;
       unitLabel: string;
       stockQty: number;
+      isDemo: boolean;
     };
   }>;
 };
@@ -43,6 +44,23 @@ export function CustomerCart() {
       );
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Could not update cart.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function setQuantity(productId: string, quantity: number) {
+    setBusy(true);
+    setMessage('');
+    try {
+      await apiRequest(
+        '/v1/cart/items',
+        { method: 'PATCH', body: JSON.stringify({ productId, quantity }) },
+        true,
+      );
+      const updated = await apiRequest<Cart>('/v1/cart', {}, true);
+      setCart(updated);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Quantity could not be changed.');
     } finally {
       setBusy(false);
     }
@@ -96,10 +114,36 @@ export function CustomerCart() {
                   {item.product.stockQty < item.quantity && (
                     <p className="apierror">Stock changed. Reduce or remove this item.</p>
                   )}
+                  {item.product.isDemo && (
+                    <p className="demo">
+                      Demo listing: remove this item before checkout; it cannot be sold until
+                      verified.
+                    </p>
+                  )}
                 </div>
                 <button onClick={() => remove(item.productId)} disabled={busy}>
                   Remove
                 </button>
+                <div
+                  aria-label={`Quantity controls for ${item.product.name}`}
+                  style={{ display: 'flex', alignItems: 'center', gap: 8 }}
+                >
+                  <button
+                    aria-label={`Decrease ${item.product.name}`}
+                    disabled={busy}
+                    onClick={() => setQuantity(item.productId, item.quantity - 1)}
+                  >
+                    −
+                  </button>
+                  <span>{item.quantity}</span>
+                  <button
+                    aria-label={`Increase ${item.product.name}`}
+                    disabled={busy || item.quantity >= item.product.stockQty}
+                    onClick={() => setQuantity(item.productId, item.quantity + 1)}
+                  >
+                    +
+                  </button>
+                </div>
               </div>
             ))}
             <p>
@@ -107,9 +151,15 @@ export function CustomerCart() {
             </p>
             <small>Final prices and stock are checked again by the server at checkout.</small>
             <p>
-              <Link className="cta" href="/checkout">
-                Continue to checkout
-              </Link>
+              {cart.items.some(
+                (item) => item.product.isDemo || item.product.stockQty < item.quantity,
+              ) ? (
+                <span className="demo">Review unavailable items before checkout.</span>
+              ) : (
+                <Link className="cta" href="/checkout">
+                  Continue to checkout
+                </Link>
+              )}
             </p>
           </div>
         </>

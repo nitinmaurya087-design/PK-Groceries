@@ -2,7 +2,15 @@
 import { FormEvent, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { adminRequest, adminToken } from '@/lib/api';
-type Category = { id: string; name: string };
+type Category = {
+  id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  isActive: boolean;
+  isDemo: boolean;
+  _count?: { products: number };
+};
 type Product = {
   id: string;
   name: string;
@@ -36,6 +44,8 @@ export default function ProductsPage() {
   const [editing, setEditing] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [categoryForm, setCategoryForm] = useState({ name: '', slug: '', description: '' });
+  const [editingCategory, setEditingCategory] = useState<string | null>(null);
   async function load() {
     const [c, p] = await Promise.all([
       adminRequest<Category[]>('/v1/admin/categories'),
@@ -102,6 +112,48 @@ export default function ProductsPage() {
       setBusy(false);
     }
   }
+  function categoryValues() {
+    return {
+      name: categoryForm.name.trim(),
+      slug: categoryForm.slug.trim().toLowerCase(),
+      ...(categoryForm.description.trim() ? { description: categoryForm.description.trim() } : {}),
+    };
+  }
+  async function saveCategory(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setMessage('');
+    try {
+      await adminRequest(`/v1/admin/categories${editingCategory ? `/${editingCategory}` : ''}`, {
+        method: editingCategory ? 'PATCH' : 'POST',
+        body: JSON.stringify(categoryValues()),
+      });
+      setCategoryForm({ name: '', slug: '', description: '' });
+      setEditingCategory(null);
+      await load();
+      setMessage(editingCategory ? 'Category updated.' : 'Category created.');
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Category could not be saved.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function toggleCategory(category: Category) {
+    setBusy(true);
+    setMessage('');
+    try {
+      await adminRequest(`/v1/admin/categories/${category.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ isActive: !category.isActive }),
+      });
+      await load();
+      setMessage(`${category.name} ${category.isActive ? 'deactivated' : 'activated'}.`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Category status could not be changed.');
+    } finally {
+      setBusy(false);
+    }
+  }
   return (
     <div className="shell">
       <aside className="side">
@@ -116,6 +168,7 @@ export default function ProductsPage() {
           <Link href="/inventory">Inventory</Link>
           <Link href="/orders">Orders</Link>
           <Link href="/pos">Point of sale</Link>
+          <Link href="/settings">Delivery settings</Link>
         </nav>
       </aside>
       <main className="main">
@@ -147,11 +200,13 @@ export default function ProductsPage() {
                 onChange={(e) => setForm({ ...form, categoryId: e.target.value })}
               >
                 <option value="">Choose a category</option>
-                {categories.map((c) => (
-                  <option value={c.id} key={c.id}>
-                    {c.name}
-                  </option>
-                ))}
+                {categories
+                  .filter((c) => c.isActive)
+                  .map((c) => (
+                    <option value={c.id} key={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
               </select>
             </label>
             <label>
@@ -250,6 +305,97 @@ export default function ProductsPage() {
             </div>
           </form>
           {message && <p role="status">{message}</p>}
+        </section>
+        <section className="panel">
+          <h2>Categories and product assignment</h2>
+          <p className="hint">
+            Assign products with the Category field above. Deactivated categories and their products
+            are hidden from the customer catalogue.
+          </p>
+          <form className="product-form" onSubmit={saveCategory}>
+            <label>
+              Category name
+              <input
+                required
+                minLength={2}
+                maxLength={100}
+                value={categoryForm.name}
+                onChange={(e) =>
+                  setCategoryForm({
+                    ...categoryForm,
+                    name: e.target.value,
+                    slug: editingCategory
+                      ? categoryForm.slug
+                      : e.target.value
+                          .toLowerCase()
+                          .trim()
+                          .replace(/[^a-z0-9]+/g, '-')
+                          .replace(/(^-|-$)/g, ''),
+                  })
+                }
+                placeholder="e.g. Breakfast"
+              />
+            </label>
+            <label>
+              URL slug
+              <input
+                required
+                pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+                value={categoryForm.slug}
+                onChange={(e) => setCategoryForm({ ...categoryForm, slug: e.target.value })}
+                placeholder="breakfast"
+              />
+            </label>
+            <label className="wide">
+              Description
+              <input
+                maxLength={500}
+                value={categoryForm.description}
+                onChange={(e) => setCategoryForm({ ...categoryForm, description: e.target.value })}
+              />
+            </label>
+            <div className="wide">
+              <button disabled={busy}>
+                {busy ? 'Saving…' : editingCategory ? 'Save category' : 'Create category'}
+              </button>
+              {editingCategory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCategory(null);
+                    setCategoryForm({ name: '', slug: '', description: '' });
+                  }}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </form>
+          {categories.map((c) => (
+            <article className="admin-product" key={c.id}>
+              <div>
+                <strong>
+                  {c.name} {c.isDemo && <span className="tag">Demo</span>}
+                </strong>
+                <small>
+                  /{c.slug} · {c._count?.products ?? 0} assigned products ·{' '}
+                  {c.isActive ? 'Active' : 'Inactive'}
+                </small>
+              </div>
+              <button
+                disabled={busy}
+                onClick={() => {
+                  setEditingCategory(c.id);
+                  setCategoryForm({ name: c.name, slug: c.slug, description: c.description ?? '' });
+                }}
+              >
+                Edit
+              </button>
+              <button disabled={busy} className="secondary" onClick={() => toggleCategory(c)}>
+                {c.isActive ? 'Deactivate' : 'Activate'}
+              </button>
+            </article>
+          ))}
         </section>
         <section className="panel">
           <h2>Catalog ({products.length})</h2>

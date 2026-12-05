@@ -30,15 +30,22 @@ export class AuthController {
       select: { id: true },
     });
     if (exists) throw new ConflictException('An account with this email or phone already exists.');
-    const user = await this.prisma.user.create({
-      data: {
-        name: input.name,
-        email: input.email.toLowerCase(),
-        phone: input.phone,
-        passwordHash: await hash(input.password, 12),
-      },
-      select: { id: true, name: true, email: true, phone: true, role: true },
-    });
+    let user;
+    try {
+      user = await this.prisma.user.create({
+        data: {
+          name: input.name,
+          email: input.email.toLowerCase(),
+          phone: input.phone,
+          passwordHash: await hash(input.password, 12),
+        },
+        select: { id: true, name: true, email: true, phone: true, role: true },
+      });
+    } catch (error) {
+      if (isUniqueError(error))
+        throw new ConflictException('An account with this email or phone already exists.');
+      throw error;
+    }
     return { user, accessToken: await this.jwt.signAsync({ sub: user.id, role: user.role }) };
   }
   @Throttle({ default: { limit: 8, ttl: 60_000 } })
@@ -68,4 +75,8 @@ export class AuthController {
       accessToken: await this.jwt.signAsync({ sub: user.id, role: user.role }),
     };
   }
+}
+
+function isUniqueError(error: unknown): error is { code: 'P2002' } {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
 }

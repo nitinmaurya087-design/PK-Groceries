@@ -23,7 +23,8 @@ const jwtSecret =
   (process.env.NODE_ENV === 'production'
     ? undefined
     : 'local-development-secret-change-before-deploy-please');
-if (!jwtSecret) throw new Error('JWT_SECRET must be set in production.');
+if (!jwtSecret || (process.env.NODE_ENV === 'production' && jwtSecret.length < 32))
+  throw new Error('Production JWT_SECRET must be set and contain at least 32 characters.');
 
 @Module({
   imports: [

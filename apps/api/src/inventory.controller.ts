@@ -30,7 +30,7 @@ export class InventoryController {
   constructor(private readonly prisma: PrismaService) {}
   @Get('low-stock') async lowStock() {
     const products = await this.prisma.product.findMany({
-      where: { isActive: true },
+      where: { isActive: true, isDemo: false },
       select: { id: true, name: true, sku: true, stockQty: true, lowStockAt: true, isDemo: true },
       orderBy: { stockQty: 'asc' },
     });

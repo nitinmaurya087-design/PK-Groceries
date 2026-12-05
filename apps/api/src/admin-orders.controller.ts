@@ -68,10 +68,13 @@ export class AdminOrdersController {
     if (order.paymentStatus !== 'PENDING')
       throw new ConflictException('This payment has already been reviewed.');
     return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.order.update({
-        where: { id },
+      const changed = await tx.order.updateMany({
+        where: { id, paymentStatus: 'PENDING' },
         data: { paymentStatus: parsed.data.status },
       });
+      if (changed.count !== 1)
+        throw new ConflictException('This payment was reviewed by another request.');
+      const updated = await tx.order.findUniqueOrThrow({ where: { id } });
       await tx.orderEvent.create({
         data: {
           orderId: id,
@@ -101,10 +104,13 @@ export class AdminOrdersController {
     if (parsed.data.status === 'CANCELLED' && order.paymentStatus === 'PAID')
       throw new ConflictException('A paid order cannot be cancelled here; handle a refund first.');
     return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.order.update({
-        where: { id },
+      const changed = await tx.order.updateMany({
+        where: { id, status: order.status, paymentStatus: order.paymentStatus },
         data: { status: parsed.data.status },
       });
+      if (changed.count !== 1)
+        throw new ConflictException('Order changed while processing. Refresh before retrying.');
+      const updated = await tx.order.findUniqueOrThrow({ where: { id } });
       if (parsed.data.status === 'CANCELLED')
         for (const item of order.items) {
           await tx.product.update({

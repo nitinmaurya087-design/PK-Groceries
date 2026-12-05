@@ -5,9 +5,10 @@ import {
   Delete,
   Get,
   Post,
+  Patch,
   UseGuards,
 } from '@nestjs/common';
-import { addCartItemSchema } from '@pk-groceries/shared';
+import { addCartItemSchema, setCartItemSchema } from '@pk-groceries/shared';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthUser, CurrentUser } from './auth/current-user';
 import { PrismaService } from './prisma.service';
@@ -45,6 +46,10 @@ export class CartController {
       where: { id: parsed.data.productId, isActive: true },
     });
     if (!product) throw new BadRequestException('Product is unavailable.');
+    if (product.isDemo)
+      throw new BadRequestException(
+        'This demo listing cannot be added to an order until the store verifies it.',
+      );
     if (product.stockQty < 1)
       throw new BadRequestException('This product is currently out of stock.');
     const cart = await this.prisma.cart.upsert({
@@ -64,15 +69,36 @@ export class CartController {
       create: { cartId: cart.id, productId: product.id, quantity },
     });
   }
-  @Delete('items') async remove(
-    @CurrentUser() user: AuthUser,
-    @Body() body: { productId?: string },
-  ) {
-    if (!body.productId) throw new BadRequestException('productId is required.');
+  @Patch('items') async setQuantity(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    const parsed = setCartItemSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const { productId, quantity } = parsed.data;
+    const cart = await this.prisma.cart.findUnique({ where: { userId: user.sub } });
+    if (!cart) throw new BadRequestException('Your cart is empty.');
+    if (quantity === 0) {
+      await this.prisma.cartItem.deleteMany({ where: { cartId: cart.id, productId } });
+      return { productId, quantity: 0 };
+    }
+    const product = await this.prisma.product.findFirst({
+      where: { id: productId, isActive: true, isDemo: false },
+    });
+    if (!product || product.stockQty < quantity)
+      throw new BadRequestException(
+        'Product is unavailable or the quantity exceeds current stock.',
+      );
+    return this.prisma.cartItem.upsert({
+      where: { cartId_productId: { cartId: cart.id, productId } },
+      update: { quantity },
+      create: { cartId: cart.id, productId, quantity },
+    });
+  }
+  @Delete('items') async remove(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+    const parsed = setCartItemSchema.pick({ productId: true }).safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const cart = await this.prisma.cart.findUnique({ where: { userId: user.sub } });
     if (!cart) return { removed: false };
     const result = await this.prisma.cartItem.deleteMany({
-      where: { cartId: cart.id, productId: body.productId },
+      where: { cartId: cart.id, productId: parsed.data.productId },
     });
     return { removed: result.count > 0 };
   }

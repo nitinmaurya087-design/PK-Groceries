@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api';
+import { useRouter } from 'next/navigation';
 type Order = {
   id: string;
   orderNumber: string;
@@ -15,6 +16,35 @@ export function OrderHistory() {
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [error, setError] = useState('');
   const [authenticated, setAuthenticated] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [notice, setNotice] = useState('');
+  const router = useRouter();
+  async function orderAction(id: string, action: 'cancel' | 'reorder') {
+    setBusy(id);
+    setNotice('');
+    setError('');
+    try {
+      const result = await apiRequest<{ added?: string[]; unavailable?: string[] }>(
+        `/v1/orders/${id}/${action}`,
+        { method: 'POST' },
+        true,
+      );
+      if (action === 'reorder') {
+        setNotice(
+          `Added ${result.added?.length ?? 0} available item(s) to your cart${result.unavailable?.length ? `. Unavailable: ${result.unavailable.join(', ')}` : '.'}`,
+        );
+        router.push('/cart');
+      } else {
+        setNotice('Order cancelled. Eligible stock has been returned.');
+        const next = await apiRequest<Order[]>('/v1/orders', {}, true);
+        setOrders(next);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Order action failed.');
+    } finally {
+      setBusy('');
+    }
+  }
   useEffect(() => {
     if (!sessionStorage.getItem('pk-customer-token')) return;
     setAuthenticated(true);
@@ -43,6 +73,7 @@ export function OrderHistory() {
     );
   return (
     <div className="panel">
+      {notice && <p role="status">{notice}</p>}
       {orders.map((order) => (
         <article key={order.id} style={{ borderBottom: '1px solid #e8ece6', padding: '14px 0' }}>
           <strong>{order.orderNumber}</strong>
@@ -54,6 +85,20 @@ export function OrderHistory() {
             Payment: {order.paymentStatus} · ₹{(order.totalPaise / 100).toFixed(2)}
           </p>
           <Link href={`/orders/${order.id}`}>Track order →</Link>
+          <div style={{ display: 'flex', gap: 10, marginTop: 10 }}>
+            {(order.status === 'PENDING' || order.status === 'CONFIRMED') &&
+              order.paymentStatus !== 'PAID' && (
+                <button
+                  disabled={busy === order.id}
+                  onClick={() => orderAction(order.id, 'cancel')}
+                >
+                  {busy === order.id ? 'Working…' : 'Cancel order'}
+                </button>
+              )}
+            <button disabled={busy === order.id} onClick={() => orderAction(order.id, 'reorder')}>
+              {busy === order.id ? 'Working…' : 'Reorder available items'}
+            </button>
+          </div>
         </article>
       ))}
     </div>

@@ -28,6 +28,7 @@ export default function ReportsPage() {
           <Link href="/inventory">Inventory</Link>
           <Link href="/orders">Orders</Link>
           <Link href="/pos">Point of sale</Link>
+          <Link href="/settings">Delivery settings</Link>
           <Link className="active" href="/reports">
             Sales reports
           </Link>

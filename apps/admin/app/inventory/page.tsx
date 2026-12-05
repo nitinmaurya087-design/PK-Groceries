@@ -61,6 +61,7 @@ export default function InventoryPage() {
           </Link>
           <Link href="/orders">Orders</Link>
           <Link href="/pos">Point of sale</Link>
+          <Link href="/settings">Delivery settings</Link>
         </nav>
       </aside>
       <main className="main">

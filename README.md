@@ -39,7 +39,8 @@ pnpm dev                 # start all apps in development
 pnpm build               # production builds for web/admin/mobile and API compilation
 pnpm typecheck           # strict TypeScript checks across the workspace
 pnpm lint                # ESLint checks
-pnpm test                # unit tests
+pnpm test                # unit and API integration tests
+pnpm test:e2e            # production builds, then the Chromium customer/admin/POS browser journey
 pnpm format               # format supported files
 pnpm --filter @pk-groceries/database db:generate
 pnpm --filter @pk-groceries/database db:migrate
@@ -56,13 +57,21 @@ pnpm --filter @pk-groceries/database db:seed
 - `GET /api/v1/cart`, `POST /api/v1/cart/items`, `DELETE /api/v1/cart/items` — authenticated cart
 - `GET/POST /api/v1/addresses` — authenticated saved addresses
 - `GET/POST /api/v1/orders` — authenticated order history and checkout
+- `PATCH/DELETE /api/v1/addresses/:id` and `POST /api/v1/addresses/:id/default` — address management
+- `POST /api/v1/orders/:id/cancel` and `/reorder` — eligible cancellation and cart refill from order lines
+- `GET /api/v1/store/checkout-config` — public pickup/delivery availability
+- `GET/PATCH /api/v1/store/settings` — staff view and admin-only service areas, charges, minimums, and pickup control
 - `GET /api/v1/admin/dashboard`, `/products`, `/categories` — staff/admin APIs
 - `GET /api/v1/admin/inventory/low-stock`, `PATCH /api/v1/admin/inventory/:id` — staff/admin inventory APIs
 - `GET /api/v1/admin/orders`, `PATCH /api/v1/admin/orders/:id/payment`, `PATCH /api/v1/admin/orders/:id/status` — staff order review and lifecycle
 - `POST /api/v1/admin/pos/sales` — record a physical-store cash sale with shared inventory deduction
 - `GET /api/v1/admin/reports/sales` — verified paid totals separated by online and POS channel
 
-Authentication currently returns short-lived bearer tokens. Admin browser storage and refresh/logout behavior still need a production security pass. COD, Pay at Store, and manual UPI orders remain `PENDING` until staff verify payment; no payment provider is configured.
+Authentication returns one-hour bearer tokens. Browser clients keep tokens in tab-scoped session storage and clear expired tokens; the browser apps still need an HttpOnly-cookie/session-revocation design before production. Native Android stores its token with Expo SecureStore. COD, Pay at Store, and manual UPI orders remain `PENDING` until staff verify payment; no payment provider is configured.
+
+Delivery service areas and charges live in the `StoreSettings` database row and can only be changed by an admin. Delivery is disabled by default. Do not enable it or enter charges/pincodes until the store supplies confirmed values. Manual UPI appears only with delivery enabled and a real `UPI_QR_IMAGE_URL`; no online gateway is configured.
+
+`pnpm test` includes unit tests and API integration against the configured local PostgreSQL database. The API test starts an isolated process, uses unique records, and removes test data. `pnpm test:e2e` builds the monorepo and runs Playwright Chromium; it requires `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the ignored `.env`, plus a migrated PostgreSQL database. The browser journey creates and removes its test records.
 
 ## Demo data and actual store data
 
@@ -70,4 +79,4 @@ The seed creates 12 demo categories and 52 demo products. Product names, prices,
 
 ## Current delivery state
 
-See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for phase-by-phase acceptance criteria, verified work, known gaps, and the next resume command. This foundation is not production-ready. The implemented flows and verified checks are listed in [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md); remaining work includes delivery settings management, customer cancellation/reorder, product/category operations, discount and coupon flows, notification providers, fuller audit history, and repeatable browser/API/mobile/concurrency tests.
+See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for current phase acceptance evidence, known gaps, and the next resume command. The verified foundation and flows are not production-ready. Remaining work includes browser session hardening, advanced catalog features, notification providers, fuller audit history, delivery checkout testing against real store configuration, mobile device testing, and concurrency/deployment verification.

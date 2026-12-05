@@ -95,6 +95,7 @@ export default function OrdersPage() {
           </Link>
           <Link href="/pos">Point of sale</Link>
           <Link href="/reports">Sales reports</Link>
+          <Link href="/settings">Delivery settings</Link>
         </nav>
       </aside>
       <main className="main">

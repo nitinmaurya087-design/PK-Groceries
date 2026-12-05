@@ -71,7 +71,7 @@ export default async function ProductPage({ params }: { params: Promise<{ slug: 
           {product.isDemo && (
             <p className="demo">Demo product: price and product details are illustrative.</p>
           )}
-          <AddToCart productId={product.id} stockQty={product.isDemo ? 0 : product.stockQty} />
+          <AddToCart productId={product.id} stockQty={product.stockQty} isDemo={product.isDemo} />
         </div>
       </div>
     </main>
