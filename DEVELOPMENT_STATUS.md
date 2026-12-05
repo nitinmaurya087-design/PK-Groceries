@@ -105,11 +105,72 @@ This is the working implementation roadmap. A phase is marked complete only when
 
 **Current verification:** lint, typecheck, unit tests, format check, migration/seed, and all production builds passed. API HTTP smoke tests passed. Docker-based startup and browser/device E2E have not been tested.
 
+## Phase 9 — Admin category management and delivery settings
+
+- [x] Add category create/edit/activate/deactivate controls to the existing product operations screen.
+- [x] Keep product-to-category assignment in the existing product editor and reject assignment to inactive categories.
+- [x] Hide customer products in inactive categories and exclude demo records from stock alerts.
+- [x] Add an additive Prisma `StoreSettings` model/migration for pincode service areas, delivery charges, delivery minimum, pickup and delivery controls.
+- [x] Add admin-only settings API and dashboard screen; delivery stays disabled by default and online UPI still requires a real QR URL.
+- [x] Enforce enabled pickup/delivery, configured pincode, minimum order, and charge on the API checkout path.
+
+**Acceptance evidence:** the new migration was applied without resetting the existing database. API integration checks invalid delivery configuration, persists a test configuration, rejects a nonserviceable address, and restores/removes the test settings record. Chromium UI checks the settings screen; category activation and product assignment are exercised end to end.
+
+**Remaining:** enter service areas/charges only after the store supplies approved values; add settings audit history and multi-role review.
+
+## Phase 10 — Customer account, addresses, and orders
+
+- [x] Add saved address create/edit/default/remove controls and an account address page.
+- [x] Prevent removing addresses referenced by active orders and choose a replacement default when needed.
+- [x] Add API order cancellation for eligible unpaid `PENDING`/`CONFIRMED` orders with conditional status updates and stock restoration.
+- [x] Add reorder-to-cart while skipping unavailable, inactive, or demo listings.
+- [x] Show cancellation/reorder actions only when eligible and display order event history/status.
+- [x] Add cart quantity update/remove API and customer web/mobile controls with stock validation.
+
+**Acceptance evidence:** PostgreSQL API integration covers address update, nonserviceable delivery rejection, pickup order pricing/stock deduction, eligible cancellation/restock, and reorder. Browser journey registers, browses, carts, places a pickup order, and tracks status.
+
+**Remaining:** customer profile editing, cancellation/refund policy for paid orders, and notifications.
+
+## Phase 11 — Android browsing and checkout validation
+
+- [x] Add product-name search and category-based product listing in Expo Router.
+- [x] Add API-backed product detail routes and product-to-cart actions.
+- [x] Add category navigation and cart quantity controls.
+- [x] Block demo/unavailable products in app purchase actions and block checkout for stale/invalid cart lines.
+
+**Acceptance evidence:** `pnpm typecheck` passed and Expo Android JS bundle export passed.
+
+**Remaining:** run on a physical Android device/emulator, delivery address UX, larger-device/accessibility checks, and complete native account/order management.
+
+## Phase 12 — Repeatable integration and browser tests
+
+- [x] Add API integration test that launches the compiled Nest API against local PostgreSQL, exercises registration/login/authorization, categories/products, inventory-backed cart, address validation, pickup checkout, cancellation/restock, reorder, and delivery settings; cleans unique records and restores settings.
+- [x] Add Playwright Chromium journey for admin login, category create/activate/deactivate, product assignment/creation, inventory adjustment, customer registration, browsing, cart, pickup checkout, order processing, and POS cash sale; clean test records/settings.
+- [x] Add browser test configuration, Chromium dependency, test output ignores, and npm scripts.
+
+**Acceptance evidence:** final Playwright Chromium run passed one full browser journey. `pnpm test` passed 5 shared schema tests, 3 pricing tests, and 1 API integration journey (9 tests total). No fake payment verification is used by the tests; the pickup order remains pending.
+
+**Remaining:** separate API integration scenarios by module, concurrency/oversell stress tests, browser tests for login/address/cancellation/reorder flows, and CI database/browser setup.
+
+## Phase 13 — Security review and final verification
+
+- [x] Re-check the database user’s active state and current role on every authenticated API request, so expired-role or disabled-user tokens stop working.
+- [x] Clear expired customer/mobile tokens and preserve the existing one-hour JWT expiry.
+- [x] Require production JWT secrets to be at least 32 characters; keep unknown Zod fields rejected and validate new delivery/cart/address inputs.
+- [x] Make order/payment state writes conditional to avoid duplicate stock restores or duplicate payment review under concurrent requests.
+- [x] Keep demo products out of cart/order/POS, visibly label them, and block their UI actions.
+- [x] Run workspace typecheck, lint, API/shared tests, format check, web/admin/API/Android production builds, and Playwright Chromium.
+
+**Remaining security work:** move browser tokens out of `sessionStorage` to HttpOnly cookies or a backend-for-frontend, implement refresh/revocation and CSRF strategy, run dependency/security scanning, and perform production proxy/rate-limit configuration review.
+
 ## Current checkpoint and next work
 
-- Working branch: `main`; application foundation commit `dcf8521` has been pushed to `origin/main`.
-- Local `.env` is ignored and points to a new local `pk_groceries` database. Delivery is disabled in local settings; the environment-specific admin bootstrap account is held in that ignored file.
-- The repository contains demo data only, no actual store catalogue/images/prices/stock, and no actual delivery zones/charges, UPI QR, SMS/email/push providers, or payment gateway credentials.
-- Next implementation focus: category and delivery-settings admin UI, customer account/address management and cancellation/reorder, browser/API integration test coverage, and remaining Android browse/checkout screens.
-- Exact verification/resume command: `pnpm install && pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build`.
-- Start command after setup: `pnpm dev`.
+- Verified starting Git state was clean `main` at `e7a5799` (`origin/main`); earlier `dcf8521` references above are historical application-foundation commits, not the current baseline.
+- Current database received only the additive `StoreSettings` migration. API/browser integration fixtures remove their unique test records and restore the prior settings row.
+- Verification: `pnpm typecheck`, `pnpm lint` plus standalone E2E lint, `pnpm test` (9 total passing), `pnpm format:check`, `pnpm build`, and Playwright Chromium (1 passing journey) passed. Prisma migration/client generation passed. Builds log caught API fetch errors while prerendering without a running API; production builds still completed successfully.
+- Docker Compose could not be tested because Docker is unavailable. Android was exported as a bundle but not installed or exercised on a device/emulator.
+- No actual store catalogue, products, prices, stock, delivery charges/pincodes, UPI QR, payment gateway, SMS/email/push provider, or deployment credentials are present. Delivery remains disabled unless an admin supplies and enables actual settings.
+- Known product gaps: browser bearer tokens remain in `sessionStorage`; no refresh/revocation or profile editing; native app has no delivery-address checkout; no real delivery checkout/UPI flow has been tested; no production backups/deployment, security scan, accessibility pass, notification provider, or concurrency stress tests.
+- Next implementation priority: browser session hardening, customer profile/native address delivery flow, and delivery checkout integration once real approved service areas/charges are supplied.
+- Resume with: `pnpm install && pnpm typecheck && pnpm lint && pnpm test && pnpm format:check && pnpm build && pnpm exec playwright test`.
+- Latest verified implementation commit SHA: `cead70eb7de895f55c3720772c82b3585bc7d2d6`. This file records the verification state for that code commit; the following status-only commit contains this SHA update.
