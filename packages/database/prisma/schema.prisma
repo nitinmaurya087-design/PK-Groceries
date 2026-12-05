@@ -59,7 +59,36 @@ model User {
   addresses    Address[]
   cart         Cart?
   orders       Order[]
+  sessions     AuthSession[]
   @@index([role, isActive])
+}
+
+model AuthSession {
+  id           String                  @id @default(cuid())
+  familyId     String
+  userId       String
+  userAgent    String?
+  ipAddress    String?
+  createdAt    DateTime                @default(now())
+  lastUsedAt   DateTime                @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  user          User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokens SessionRefreshToken[]
+  @@index([userId, revokedAt, expiresAt])
+  @@index([familyId, revokedAt])
+}
+
+model SessionRefreshToken {
+  tokenHash  String      @id
+  sessionId  String
+  familyId   String
+  createdAt  DateTime    @default(now())
+  expiresAt  DateTime
+  usedAt     DateTime?
+  session    AuthSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  @@index([familyId, usedAt])
+  @@index([sessionId, expiresAt])
 }
 
 model StoreSettings {

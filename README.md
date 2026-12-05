@@ -67,7 +67,20 @@ pnpm --filter @pk-groceries/database db:seed
 - `POST /api/v1/admin/pos/sales` — record a physical-store cash sale with shared inventory deduction
 - `GET /api/v1/admin/reports/sales` — verified paid totals separated by online and POS channel
 
-Authentication returns one-hour bearer tokens. Browser clients keep tokens in tab-scoped session storage and clear expired tokens; the browser apps still need an HttpOnly-cookie/session-revocation design before production. Native Android stores its token with Expo SecureStore. COD, Pay at Store, and manual UPI orders remain `PENDING` until staff verify payment; no payment provider is configured.
+## Authentication and session contracts
+
+- `POST /api/v1/auth/register` and `POST /api/v1/auth/login` issue a 10-minute access token and a 30-day refresh token. Browser requests (with `Origin` or `X-PK-Session: cookie`) receive `HttpOnly`, `SameSite=Lax` cookies instead of token values in JSON. The access cookie is `pk_session` scoped to `/api`; the refresh cookie is `pk_refresh` scoped to `/api/v1/auth`. Both are `Secure` when `NODE_ENV=production`.
+- Expo clients receive `{ user, sessionId, accessToken, refreshToken, refreshExpiresAt }` and must keep both tokens in `expo-secure-store`. Refresh with `POST /api/v1/auth/refresh` and JSON `{ "refreshToken": "..." }`. Browser clients send that request with credentials and no token body.
+- Every successful refresh consumes the prior token and returns a replacement. Only SHA-256 hashes of refresh tokens are stored in `SessionRefreshToken`. Reuse of a consumed token after the short concurrent-request grace period revokes the session family; its access tokens stop working on the next authenticated request. Concurrent browser/native refresh calls from the same process are single-flighted by the clients; a server race returns `409` without revoking the session.
+- `POST /api/v1/auth/logout` revokes the current device session and clears browser cookies. `GET /api/v1/auth/sessions`, `DELETE /api/v1/auth/sessions/:id`, and `POST /api/v1/auth/logout-all` provide device/session management. `GET /api/v1/auth/me` returns safe account details. `PATCH /api/v1/auth/profile` updates name/email/phone; changing email or phone requires `currentPassword`. `PATCH /api/v1/auth/password` verifies the current password and revokes other sessions.
+- Cookie-authenticated state-changing requests require an exact match to a configured `CORS_ORIGINS` value. Keep `CORS_ORIGINS` limited to trusted web origins. Native requests use bearer access tokens. Authenticated requests verify JWT expiry, session revocation/expiry, active user status, and the current database role.
+- The additive migration `20261205160152_add_auth_sessions` adds `AuthSession` and hashed `SessionRefreshToken` tables and indexes. Apply existing migrations without resetting data using `pnpm exec dotenv run -f .env -- pnpm --filter @pk-groceries/database db:migrate`; validate with `pnpm exec dotenv run -f .env -- pnpm --filter @pk-groceries/database exec prisma validate`. To create future development migrations, use `pnpm --filter @pk-groceries/database db:dev --name <migration_name>` against a disposable/dev database.
+
+Environment variables relevant to sessions: `JWT_SECRET` (production must be at least 32 characters), `NODE_ENV`, `DATABASE_URL`, `CORS_ORIGINS`, and `NEXT_PUBLIC_API_URL` / `EXPO_PUBLIC_API_URL` for app API routing. Access lifetime (10 minutes) and refresh lifetime (30 days) are currently code constants. Do not commit `.env` or real secrets.
+
+API exceptions use a stable `{ "code", "message", "requestId" }` JSON shape and `X-Request-Id` header. Unhandled server errors return a generic message while logging request ID, route, and server-side error details.
+
+COD, Pay at Store, and manual UPI orders remain `PENDING` until staff verify payment; no payment provider is configured. Delivery is available only after an admin saves real service areas and charges; it remains disabled in the database by default.
 
 Delivery service areas and charges live in the `StoreSettings` database row and can only be changed by an admin. Delivery is disabled by default. Do not enable it or enter charges/pincodes until the store supplies confirmed values. Manual UPI appears only with delivery enabled and a real `UPI_QR_IMAGE_URL`; no online gateway is configured.
 
@@ -79,4 +92,4 @@ The seed creates 12 demo categories and 52 demo products. Product names, prices,
 
 ## Current delivery state
 
-See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for current phase acceptance evidence, known gaps, and the next resume command. The verified foundation and flows are not production-ready. Remaining work includes browser session hardening, advanced catalog features, notification providers, fuller audit history, delivery checkout testing against real store configuration, mobile device testing, and concurrency/deployment verification.
+See [DEVELOPMENT_STATUS.md](DEVELOPMENT_STATUS.md) for phase acceptance evidence, known gaps, test outcomes, and the next priority. This implementation still needs mobile device testing, refresh-session expiry/reuse verification on a physical browser/device, production security and proxy review, automated retention cleanup for expired refresh-token history, payment/provider configuration, deployment/backup drills, and measured load/concurrency testing. It is not represented as production-ready.

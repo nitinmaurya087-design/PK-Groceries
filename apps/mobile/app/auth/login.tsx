@@ -26,11 +26,14 @@ export default function LoginScreen() {
     }
     setBusy(true);
     try {
-      const result = await apiRequest<{ accessToken: string }>('/v1/auth/login', {
-        method: 'POST',
-        body: JSON.stringify(parsed.data),
-      });
-      await setToken(result.accessToken);
+      const result = await apiRequest<{ accessToken: string; refreshToken: string }>(
+        '/v1/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify(parsed.data),
+        },
+      );
+      await setToken(result.accessToken, result.refreshToken);
       router.replace('/(tabs)/profile');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Sign in failed.');

@@ -2,6 +2,22 @@ export const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:400
 export function customerToken() {
   return null;
 }
+let refreshInFlight: Promise<boolean> | null = null;
+async function refreshSession() {
+  if (!refreshInFlight) {
+    refreshInFlight = fetch(`${API_BASE}/api/v1/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+    })
+      .then((response) => response.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
 export async function customerSession() {
   try {
     await apiRequest('/v1/auth/me', {}, true);
@@ -18,12 +34,22 @@ export async function apiRequest<T>(
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   if (authenticated) headers.delete('Authorization');
-  const response = await fetch(`${API_BASE}/api${path}`, {
+  let response = await fetch(`${API_BASE}/api${path}`, {
     ...init,
     headers,
     cache: 'no-store',
     credentials: 'include',
   });
+  if (response.status === 401 && authenticated && path !== '/v1/auth/refresh') {
+    if (await refreshSession()) {
+      response = await fetch(`${API_BASE}/api${path}`, {
+        ...init,
+        headers,
+        cache: 'no-store',
+        credentials: 'include',
+      });
+    }
+  }
   const payload = (await response.json().catch(() => null)) as { message?: unknown } | T | null;
   if (!response.ok) {
     const message =

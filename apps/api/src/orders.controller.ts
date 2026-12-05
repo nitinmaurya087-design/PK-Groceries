@@ -226,7 +226,16 @@ export class OrdersController {
       );
     } catch (error) {
       if (error instanceof ConflictException) throw error;
+      if (isSerializationConflict(error)) {
+        throw new ConflictException(
+          'Cart or inventory changed during checkout. Review the cart and try again.',
+        );
+      }
       throw error;
     }
   }
+}
+
+function isSerializationConflict(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034';
 }

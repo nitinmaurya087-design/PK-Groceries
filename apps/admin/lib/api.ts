@@ -1,4 +1,20 @@
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+let refreshInFlight: Promise<boolean> | null = null;
+async function refreshSession() {
+  if (!refreshInFlight) {
+    refreshInFlight = fetch(`${API}/api/v1/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+    })
+      .then((response) => response.ok)
+      .catch(() => false)
+      .finally(() => {
+        refreshInFlight = null;
+      });
+  }
+  return refreshInFlight;
+}
 export function adminToken() {
   return null;
 }
@@ -16,12 +32,22 @@ export async function adminRequest<T>(path: string, init: RequestInit = {}): Pro
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   headers.delete('Authorization');
-  const response = await fetch(`${API}/api${path}`, {
+  let response = await fetch(`${API}/api${path}`, {
     ...init,
     headers,
     cache: 'no-store',
     credentials: 'include',
   });
+  if (response.status === 401 && path !== '/v1/auth/refresh') {
+    if (await refreshSession()) {
+      response = await fetch(`${API}/api${path}`, {
+        ...init,
+        headers,
+        cache: 'no-store',
+        credentials: 'include',
+      });
+    }
+  }
   const result = (await response.json().catch(() => null)) as unknown;
   if (!response.ok) {
     const message =

@@ -128,6 +128,30 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
     ),
   ).toBe(true);
   expect(await page.evaluate(() => sessionStorage.getItem('pk-customer-token'))).toBeNull();
+  const browserRefresh = await page.evaluate(async () => {
+    const response = await fetch('http://localhost:4000/api/v1/auth/refresh', {
+      method: 'POST',
+      credentials: 'include',
+    });
+    const body = await response.json();
+    return { status: response.status, hasBearer: 'accessToken' in body };
+  });
+  expect(browserRefresh).toEqual({ status: 200, hasBearer: false });
+  await page.goto('/account');
+  await page.getByLabel('Name').fill('Browser Account Updated');
+  await page.getByRole('button', { name: 'Save account details' }).click();
+  await expect(page.getByRole('status')).toContainText('Account details saved');
+  await expect(page.getByText('This device')).toBeVisible();
+  await page.goto('/account/addresses');
+  await page.getByPlaceholder('Label, e.g. Home').fill('E2E Home');
+  await page.getByPlaceholder('e.g. Karan Kamal').fill('Browser Test Customer');
+  await page.getByPlaceholder('Mobile number with country code').fill(phone);
+  await page.getByPlaceholder('House / street').fill('101 Test Market Road');
+  await page.getByPlaceholder('Locality').fill('Test Locality');
+  await page.getByPlaceholder('City').fill('Amethi');
+  await page.getByPlaceholder('6-digit pincode').fill('227813');
+  await page.getByRole('button', { name: 'Save address' }).click();
+  await expect(page.getByText(/E2E Home/)).toBeVisible();
   await page.goto(`/search?q=${encodeURIComponent(productName)}`);
   await page.getByRole('link', { name: productName }).click();
   await expect(page.getByRole('heading', { name: productName, exact: true })).toBeVisible();

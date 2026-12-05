@@ -29,11 +29,14 @@ export default function RegisterScreen() {
     }
     setBusy(true);
     try {
-      const result = await apiRequest<{ accessToken: string }>('/v1/auth/register', {
-        method: 'POST',
-        body: JSON.stringify(parsed.data),
-      });
-      await setToken(result.accessToken);
+      const result = await apiRequest<{ accessToken: string; refreshToken: string }>(
+        '/v1/auth/register',
+        {
+          method: 'POST',
+          body: JSON.stringify(parsed.data),
+        },
+      );
+      await setToken(result.accessToken, result.refreshToken);
       router.replace('/(tabs)/profile');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Account could not be created.');

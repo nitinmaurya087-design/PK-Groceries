@@ -17,6 +17,7 @@ import { ReportsController } from './reports.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { PrismaService } from './prisma.service';
+import { SessionsService } from './auth/sessions.service';
 
 const jwtSecret =
   process.env.JWT_SECRET ??
@@ -29,7 +30,7 @@ if (!jwtSecret || (process.env.NODE_ENV === 'production' && jwtSecret.length < 3
 @Module({
   imports: [
     ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
-    JwtModule.register({ secret: jwtSecret, signOptions: { expiresIn: '1h' } }),
+    JwtModule.register({ secret: jwtSecret, signOptions: { expiresIn: '10m' } }),
   ],
   controllers: [
     HealthController,
@@ -47,6 +48,7 @@ if (!jwtSecret || (process.env.NODE_ENV === 'production' && jwtSecret.length < 3
   ],
   providers: [
     PrismaService,
+    SessionsService,
     AuthGuard,
     RolesGuard,
     { provide: APP_GUARD, useClass: ThrottlerGuard },

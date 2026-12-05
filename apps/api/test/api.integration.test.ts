@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -18,6 +19,7 @@ let adminId = '';
 let categoryId = '';
 let productId = '';
 let orderId = '';
+const extraOrderIds: string[] = [];
 let originalSettings: {
   serviceablePincodes: string[];
   deliveryChargePaise: number;
@@ -31,7 +33,12 @@ const phoneDigits = `${String(Date.now()).slice(-6)}${String(process.pid % 10000
 const phone = `+91${phoneDigits}`;
 const adminPhone = `+92${phoneDigits}`;
 type ApiBody = {
+  code?: string;
+  requestId?: string;
   accessToken?: string;
+  refreshToken?: string;
+  sessionId?: string;
+  name?: string;
   user?: { id: string };
   id?: string;
   totalPaise?: number;
@@ -97,8 +104,11 @@ after(async () => {
       create: { id: 1, ...originalSettings },
     });
   else await prisma.storeSettings.deleteMany({ where: { id: 1 } });
-  if (orderId) await prisma.order.deleteMany({ where: { id: orderId } });
+  await prisma.order.deleteMany({
+    where: { id: { in: [orderId, ...extraOrderIds].filter(Boolean) } },
+  });
   if (productId) {
+    await prisma.cartItem.deleteMany({ where: { productId } });
     await prisma.stockMovement.deleteMany({ where: { productId } });
     await prisma.product.deleteMany({ where: { id: productId } });
   }
@@ -123,6 +133,42 @@ test('API integration: registration, admin authorization, categories, stock, car
   customerToken = registered.body?.accessToken ?? '';
   customerId = registered.body?.user?.id ?? '';
   assert.ok(customerToken);
+  let refreshToken = registered.body?.refreshToken ?? '';
+  assert.ok(refreshToken);
+  const malformed = await request('/v1/auth/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ refreshToken: 'malformed' }),
+  });
+  assert.equal(malformed.response.status, 401);
+  assert.equal(malformed.body?.code, 'UNAUTHORIZED');
+  assert.ok(malformed.body?.requestId);
+  assert.equal(malformed.response.headers.get('x-request-id'), malformed.body?.requestId);
+  const concurrentRefresh = await Promise.all([
+    request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) }),
+    request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) }),
+  ]);
+  assert.deepEqual(concurrentRefresh.map((entry) => entry.response.status).sort(), [200, 409]);
+  const winner = concurrentRefresh.find((entry) => entry.response.status === 200);
+  assert.ok(winner?.body?.refreshToken);
+  const usedRefreshToken = refreshToken;
+  refreshToken = winner.body.refreshToken;
+  const usedHash = createHash('sha256').update(usedRefreshToken).digest('hex');
+  assert.match(usedHash, /^[a-f0-9]{64}$/);
+  assert.notEqual(usedHash, usedRefreshToken, 'only the token hash is stored');
+  await prisma.sessionRefreshToken.update({
+    where: { tokenHash: usedHash },
+    data: { usedAt: new Date(Date.now() - 30_000) },
+  });
+  const reused = await request('/v1/auth/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ refreshToken: usedRefreshToken }),
+  });
+  assert.equal(reused.response.status, 401);
+  assert.equal(
+    (await request('/v1/cart', {}, customerToken)).response.status,
+    401,
+    'reuse must revoke the access-token session',
+  );
   const customerLogin = await request('/v1/auth/login', {
     method: 'POST',
     body: JSON.stringify({ identifier: email, password: 'test-password-1234' }),
@@ -144,7 +190,28 @@ test('API integration: registration, admin authorization, categories, stock, car
   const sessionCookie = browserLogin.headers.get('set-cookie') ?? '';
   assert.match(sessionCookie, /HttpOnly/i);
   assert.match(sessionCookie, /SameSite=Lax/i);
-  const cookieValue = sessionCookie.split(';', 1)[0] ?? '';
+  const initialAccessCookie = sessionCookie.match(/(?:^|, )pk_session=([^;]+)/)?.[1] ?? '';
+  const initialRefreshCookie = sessionCookie.match(/(?:^|, )pk_refresh=([^;]+)/)?.[1] ?? '';
+  assert.ok(initialRefreshCookie);
+  const csrfRefresh = await fetch(`${base}/api/v1/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: `pk_refresh=${initialRefreshCookie}` },
+  });
+  assert.equal(csrfRefresh.status, 403);
+  const browserRefresh = await fetch(`${base}/api/v1/auth/refresh`, {
+    method: 'POST',
+    headers: { Cookie: `pk_refresh=${initialRefreshCookie}`, Origin: 'http://localhost:3000' },
+  });
+  assert.equal(browserRefresh.status, 200);
+  const browserRefreshBody = (await browserRefresh.json()) as ApiBody;
+  assert.equal(browserRefreshBody.accessToken, undefined);
+  const rotatedCookies = browserRefresh.headers.get('set-cookie') ?? '';
+  assert.match(rotatedCookies, /pk_refresh=/);
+  const cookieValue = `pk_session=${rotatedCookies.match(/(?:^|, )pk_session=([^;]+)/)?.[1] ?? initialAccessCookie}`;
+  const refreshHash = createHash('sha256')
+    .update(decodeURIComponent(initialRefreshCookie))
+    .digest('hex');
+  assert.ok(await prisma.sessionRefreshToken.findUnique({ where: { tokenHash: refreshHash } }));
   const me = await fetch(`${base}/api/v1/auth/me`, { headers: { Cookie: cookieValue } });
   assert.equal(me.status, 200);
   const blockedCsrf = await fetch(`${base}/api/v1/auth/logout`, {
@@ -321,7 +388,7 @@ test('API integration: registration, admin authorization, categories, stock, car
       body: JSON.stringify({
         serviceablePincodes: ['227813'],
         deliveryChargePaise: 250,
-        minimumOrderPaise: 500,
+        minimumOrderPaise: 0,
         pickupEnabled: true,
         deliveryEnabled: true,
       }),
@@ -345,6 +412,29 @@ test('API integration: registration, admin authorization, categories, stock, car
     customerToken,
   );
   assert.equal(notServiceable.response.status, 400);
+  const serviceableAddress = await request(
+    `/v1/addresses/${address.body?.id}`,
+    { method: 'PATCH', body: JSON.stringify({ postalCode: '227813' }) },
+    customerToken,
+  );
+  assert.equal(serviceableAddress.response.status, 200);
+  const deliveryOrder = await request(
+    '/v1/orders',
+    {
+      method: 'POST',
+      body: JSON.stringify({ paymentMethod: 'CASH_ON_DELIVERY', addressId: address.body?.id }),
+    },
+    customerToken,
+  );
+  assert.equal(deliveryOrder.response.status, 201);
+  if (deliveryOrder.body?.id) extraOrderIds.push(deliveryOrder.body.id);
+  assert.equal(deliveryOrder.body?.totalPaise, 728);
+  const deliveryCanceled = await request(
+    `/v1/orders/${deliveryOrder.body?.id}/cancel`,
+    { method: 'POST' },
+    customerToken,
+  );
+  assert.equal(deliveryCanceled.response.status, 201);
   const removedAddress = await request(
     `/v1/addresses/${address.body?.id}`,
     { method: 'DELETE' },
@@ -358,4 +448,122 @@ test('API integration: registration, admin authorization, categories, stock, car
     { method: 'DELETE', body: JSON.stringify({ productId }) },
     customerToken,
   );
+  const beforeConcurrentCheckout = (
+    await prisma.product.findUniqueOrThrow({ where: { id: productId } })
+  ).stockQty;
+  await request(
+    '/v1/cart/items',
+    { method: 'POST', body: JSON.stringify({ productId, quantity: 1 }) },
+    customerToken,
+  );
+  const concurrentOrders = await Promise.all([
+    request(
+      '/v1/orders',
+      { method: 'POST', body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE' }) },
+      customerToken,
+    ),
+    request(
+      '/v1/orders',
+      { method: 'POST', body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE' }) },
+      customerToken,
+    ),
+  ]);
+  assert.equal(concurrentOrders.filter((result) => result.response.status === 201).length, 1);
+  assert.ok(concurrentOrders.every((result) => [201, 400, 409].includes(result.response.status)));
+  assert.equal(
+    (await prisma.product.findUniqueOrThrow({ where: { id: productId } })).stockQty,
+    beforeConcurrentCheckout - 1,
+  );
+  const concurrentOrder = concurrentOrders.find((result) => result.response.status === 201);
+  if (concurrentOrder?.body?.id) {
+    extraOrderIds.push(concurrentOrder.body.id);
+    await request(
+      `/v1/orders/${concurrentOrder.body.id}/cancel`,
+      { method: 'POST' },
+      customerToken,
+    );
+  }
+  const profile = await request(
+    '/v1/auth/profile',
+    { method: 'PATCH', body: JSON.stringify({ name: 'Updated API Customer', email, phone }) },
+    customerToken,
+  );
+  assert.equal(profile.response.status, 200);
+  assert.equal(profile.body?.name, 'Updated API Customer');
+  const changedContactDenied = await request(
+    '/v1/auth/profile',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: 'Updated API Customer',
+        email,
+        phone: `${phone.slice(0, -1)}${phone.endsWith('9') ? '8' : '9'}`,
+      }),
+    },
+    customerToken,
+  );
+  assert.equal(changedContactDenied.response.status, 401);
+  const changedContact = await request(
+    '/v1/auth/profile',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: 'Updated API Customer',
+        email,
+        phone: `${phone.slice(0, -1)}${phone.endsWith('9') ? '8' : '9'}`,
+        currentPassword: 'test-password-1234',
+      }),
+    },
+    customerToken,
+  );
+  assert.equal(changedContact.response.status, 200);
+  const extraLogin = await request('/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier: email, password: 'test-password-1234' }),
+  });
+  assert.equal(extraLogin.response.status, 200);
+  const extraSessionId = extraLogin.body?.sessionId ?? '';
+  assert.ok(extraSessionId);
+  const expiredLogin = await request('/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier: email, password: 'test-password-1234' }),
+  });
+  const expiredSessionId = expiredLogin.body?.sessionId ?? '';
+  await prisma.authSession.update({
+    where: { id: expiredSessionId },
+    data: { expiresAt: new Date(Date.now() - 1000) },
+  });
+  const expiredRefresh = await request('/v1/auth/refresh', {
+    method: 'POST',
+    body: JSON.stringify({ refreshToken: expiredLogin.body?.refreshToken }),
+  });
+  assert.equal(expiredRefresh.response.status, 401);
+  assert.equal(
+    (await request('/v1/cart', {}, expiredLogin.body?.accessToken)).response.status,
+    401,
+  );
+  const sessions = await request('/v1/auth/sessions', {}, customerToken);
+  assert.ok(sessions.response.status === 200);
+  const revokeExtra = await request(
+    `/v1/auth/sessions/${extraSessionId}`,
+    { method: 'DELETE' },
+    customerToken,
+  );
+  assert.equal(revokeExtra.response.status, 200);
+  assert.equal((await request('/v1/cart', {}, extraLogin.body?.accessToken)).response.status, 401);
+  const passwordChanged = await request(
+    '/v1/auth/password',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        currentPassword: 'test-password-1234',
+        newPassword: 'changed-test-password-1234',
+      }),
+    },
+    customerToken,
+  );
+  assert.equal(passwordChanged.response.status, 200);
+  const logoutCurrent = await request('/v1/auth/logout', { method: 'POST' }, customerToken);
+  assert.equal(logoutCurrent.response.status, 200);
+  assert.equal((await request('/v1/cart', {}, customerToken)).response.status, 401);
 });

@@ -16,6 +16,16 @@ export const loginSchema = z.object({
   identifier: z.string().trim().min(3).max(254),
   password: z.string().min(1).max(128),
 });
+export const profileSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  email: emailSchema,
+  phone: phoneSchema,
+  currentPassword: z.string().min(1).max(128).optional(),
+});
+export const passwordChangeSchema = z.object({
+  currentPassword: z.string().min(1).max(128),
+  newPassword: passwordSchema,
+});
 export const productQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   categoryId: z.string().cuid().optional(),

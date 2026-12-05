@@ -18,7 +18,7 @@ export class AuthGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<{
       headers: { authorization?: string; cookie?: string; origin?: string };
       method: string;
-      user?: { sub: string; role: string };
+      user?: { sub: string; role: string; sessionId: string };
     }>();
     const bearer = request.headers.authorization?.replace(/^Bearer\s+/i, '');
     const cookieToken = request.headers.cookie
@@ -29,8 +29,8 @@ export class AuthGuard implements CanActivate {
     const token = bearer || cookieToken;
     if (!token) throw new UnauthorizedException('Sign in is required.');
     try {
-      const claims = await this.jwt.verifyAsync<{ sub?: string }>(token);
-      if (!claims.sub) throw new Error('Missing subject');
+      const claims = await this.jwt.verifyAsync<{ sub?: string; sid?: string }>(token);
+      if (!claims.sub || !claims.sid) throw new Error('Missing subject or session');
       if (!bearer && !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())) {
         const allowedOrigins = (
           process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3001'
@@ -41,12 +41,25 @@ export class AuthGuard implements CanActivate {
         if (!request.headers.origin || !allowedOrigins.includes(request.headers.origin))
           throw new ForbiddenException('A valid request origin is required.');
       }
-      const user = await this.prisma.user.findUnique({
-        where: { id: claims.sub },
-        select: { id: true, role: true, isActive: true },
-      });
+      const [user, session] = await Promise.all([
+        this.prisma.user.findUnique({
+          where: { id: claims.sub },
+          select: { id: true, role: true, isActive: true },
+        }),
+        this.prisma.authSession.findUnique({
+          where: { id: claims.sid },
+          select: { id: true, userId: true, expiresAt: true, revokedAt: true },
+        }),
+      ]);
       if (!user?.isActive) throw new Error('Inactive account');
-      request.user = { sub: user.id, role: user.role };
+      if (
+        !session ||
+        session.userId !== user.id ||
+        session.revokedAt ||
+        session.expiresAt <= new Date()
+      )
+        throw new Error('Inactive session');
+      request.user = { sub: user.id, role: user.role, sessionId: session.id };
       return true;
     } catch (error) {
       if (error instanceof ForbiddenException) throw error;
