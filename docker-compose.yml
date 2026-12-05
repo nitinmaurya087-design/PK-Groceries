@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pk-groceries-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pk_groceries
+      POSTGRES_USER: pk_groceries
+      POSTGRES_PASSWORD: local_dev_password
+    ports:
+      - '5432:5432'
+    volumes:
+      - pk_groceries_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U pk_groceries -d pk_groceries']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  pk_groceries_pgdata:

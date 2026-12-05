@@ -1,0 +1,14 @@
+node_modules
+.pnpm-store
+.turbo
+.next
+.expo
+web-build
+dist
+build
+coverage
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store

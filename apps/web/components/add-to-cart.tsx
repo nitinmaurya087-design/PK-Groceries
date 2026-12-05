@@ -1,0 +1,44 @@
+'use client';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { apiRequest } from '@/lib/api';
+export function AddToCart({ productId, stockQty }: { productId: string; stockQty: number }) {
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  useEffect(() => {
+    setAuthenticated(Boolean(window.sessionStorage.getItem('pk-customer-token')));
+  }, []);
+  async function add() {
+    setMessage('');
+    setBusy(true);
+    try {
+      await apiRequest(
+        '/v1/cart/items',
+        { method: 'POST', body: JSON.stringify({ productId, quantity: 1 }) },
+        true,
+      );
+      setMessage('Added to your cart.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not update your cart.');
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (stockQty < 1)
+    return <p className="apierror">Currently unavailable. The store has not confirmed stock.</p>;
+  if (!authenticated)
+    return (
+      <Link className="cta" href="/login">
+        Sign in to add
+      </Link>
+    );
+  return (
+    <div>
+      <button className="cta" disabled={busy} onClick={add}>
+        {busy ? 'Adding…' : 'Add to cart'}
+      </button>
+      {message && <p role="status">{message}</p>}
+    </div>
+  );
+}

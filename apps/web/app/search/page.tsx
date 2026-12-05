@@ -1,0 +1,87 @@
+import Link from 'next/link';
+type Product = {
+  id: string;
+  slug: string;
+  name: string;
+  unitLabel: string;
+  pricePaise: number;
+  stockQty: number;
+  isDemo: boolean;
+};
+type Category = { id: string; name: string; slug: string };
+const api = process.env.API_URL ?? 'http://localhost:4000';
+export default async function SearchPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string; categoryId?: string }>;
+}) {
+  const params = await searchParams;
+  const query = new URLSearchParams();
+  if (params.q) query.set('q', params.q);
+  if (params.categoryId) query.set('categoryId', params.categoryId);
+  query.set('pageSize', '50');
+  let items: Product[] = [];
+  let category: Category | undefined;
+  let error = '';
+  try {
+    const response = await fetch(`${api}/api/v1/products?${query}`, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`Catalogue service returned ${response.status}.`);
+    items = ((await response.json()) as { items: Product[] }).items;
+    if (params.categoryId) {
+      const cats = await fetch(`${api}/api/v1/categories`, { cache: 'no-store' });
+      category = ((await cats.json()) as Category[]).find((x) => x.id === params.categoryId);
+    }
+  } catch (cause) {
+    error = cause instanceof Error ? cause.message : 'Products could not be loaded.';
+  }
+  const title = category?.name ?? (params.q ? `Results for “${params.q}”` : 'All products');
+  return (
+    <main className="wrap section">
+      <Link href="/">← PK Groceries</Link>
+      <div className="sectionhead" style={{ marginTop: 24 }}>
+        <div>
+          <h2>{title}</h2>
+          <p className="sub">
+            Product and price details are sample data until verified by the store.
+          </p>
+        </div>
+        <form action="/search">
+          <input
+            className="search"
+            name="q"
+            defaultValue={params.q}
+            placeholder="Search products…"
+            aria-label="Search products"
+          />
+        </form>
+      </div>
+      {error && (
+        <p role="status" className="apierror">
+          {error}
+        </p>
+      )}
+      {items.some((p) => p.isDemo) && (
+        <p className="demo">
+          Demo products and prices are illustrative. Stock is zero until confirmed by the store.
+        </p>
+      )}
+      {items.length === 0 && !error && <p>No matching products found.</p>}
+      <div className="products">
+        {items.map((p) => (
+          <article className="product" key={p.id}>
+            <div className="product-art" aria-hidden="true">
+              🥬
+            </div>
+            <h3>
+              <Link href={`/products/${p.slug}`}>{p.name}</Link>
+            </h3>
+            <small>
+              {p.unitLabel} · {p.stockQty > 0 ? 'Stock requires store confirmation' : 'Unavailable'}
+            </small>
+            <div className="price">₹{(p.pricePaise / 100).toFixed(2)}</div>
+          </article>
+        ))}
+      </div>
+    </main>
+  );
+}

@@ -1,0 +1,16 @@
+{
+  "expo": {
+    "name": "PK Groceries",
+    "slug": "pk-groceries",
+    "scheme": "pkgroceries",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "plugins": ["expo-router", "expo-secure-store"],
+    "android": {
+      "package": "in.pkgroceries.customer",
+      "adaptiveIcon": { "backgroundColor": "#18683c" }
+    },
+    "experiments": { "typedRoutes": true }
+  }
+}
