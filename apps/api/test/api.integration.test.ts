@@ -147,7 +147,8 @@ test('API integration: registration, admin authorization, categories, stock, car
     request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) }),
     request('/v1/auth/refresh', { method: 'POST', body: JSON.stringify({ refreshToken }) }),
   ]);
-  assert.deepEqual(concurrentRefresh.map((entry) => entry.response.status).sort(), [200, 409]);
+  assert.equal(concurrentRefresh.filter((entry) => entry.response.status === 200).length, 1);
+  assert.ok(concurrentRefresh.every((entry) => [200, 401, 409].includes(entry.response.status)));
   const winner = concurrentRefresh.find((entry) => entry.response.status === 200);
   assert.ok(winner?.body?.refreshToken);
   const usedRefreshToken = refreshToken;

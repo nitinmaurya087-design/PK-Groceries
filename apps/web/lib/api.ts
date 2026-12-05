@@ -5,16 +5,30 @@ export function customerToken() {
 let refreshInFlight: Promise<boolean> | null = null;
 async function refreshSession() {
   if (!refreshInFlight) {
-    refreshInFlight = fetch(`${API_BASE}/api/v1/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      cache: 'no-store',
-    })
-      .then((response) => response.ok)
-      .catch(() => false)
-      .finally(() => {
-        refreshInFlight = null;
-      });
+    const performRefresh = async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        return response.ok;
+      } catch {
+        return false;
+      }
+    };
+    const performLockedRefresh = async (): Promise<boolean> => {
+      if (typeof navigator !== 'undefined' && navigator.locks) {
+        return await navigator.locks.request(
+          'pk-groceries-session-refresh',
+          async () => await performRefresh(),
+        );
+      }
+      return performRefresh();
+    };
+    refreshInFlight = performLockedRefresh().finally(() => {
+      refreshInFlight = null;
+    });
   }
   return refreshInFlight;
 }

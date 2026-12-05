@@ -54,13 +54,6 @@ export class SessionsService {
     });
     if (!current) throw new UnauthorizedException('Refresh token is invalid.');
     if (current.usedAt) {
-      // A near-simultaneous second request is a legitimate client race. Reject
-      // it without burning the family; older replays revoke the device session.
-      if (Date.now() - current.usedAt.getTime() < 10_000) {
-        throw new ConflictException(
-          'Refresh request is already being processed. Retry with the latest session.',
-        );
-      }
       await this.revokeFamily(current.familyId);
       throw new UnauthorizedException('Refresh token reuse detected; sign in again.');
     }
