@@ -4,7 +4,6 @@ services:
     runtime: node
     plan: free
     buildCommand: >-
-      corepack enable &&
       pnpm install --frozen-lockfile &&
       pnpm --filter @pk-groceries/database exec prisma generate &&
       pnpm --filter @pk-groceries/database build &&
