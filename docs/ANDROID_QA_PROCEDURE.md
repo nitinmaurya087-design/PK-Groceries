@@ -5,6 +5,15 @@
 - `adb` and Android `emulator` were not installed in this build environment (`~/Library/Android/sdk` absent), so runtime execution on a device/emulator was **not** performed here.
 - `expo export --platform android`, `tsc --noEmit`, `eslint app`, and `apps/mobile/lib/checkout-idempotency.test.ts` all passed.
 
+## Building an Installable APK / Development Client (EAS)
+
+`apps/mobile/eas.json` defines `development` (APK with dev client), `preview` (internal APK), and `production` (Play Store `.aab`):
+
+```sh
+cd apps/mobile
+EXPO_PUBLIC_API_URL=https://staging-api.example.com npx eas build --platform android --profile preview
+```
+
 ## Prerequisites on QA Machine
 
 1. Install Android Studio / Android SDK (`adb`, `emulator`) or Expo Go on a physical Android device.

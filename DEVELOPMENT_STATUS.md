@@ -315,3 +315,12 @@ This is the working implementation roadmap. A phase is marked complete only when
 **Verification:** `pnpm format:check`, `pnpm typecheck` (8/8), `pnpm lint` (6/6), `pnpm test` (17 tests across shared, web, mobile, and API unit + integration), `pnpm build` (API, Web, Admin, Expo Android bundle), and `pnpm test:e2e` (1/1 Chromium journey) all passed.
 
 **Remaining launch blockers:** Android emulator/device runtime QA, staging k6 load test (`k6` not installed here), owner-supplied catalogue/delivery/UPI/payment/notification credentials, and production hosting/DNS setup.
+
+## Phase 22 — Final launch blocker closure
+
+- [x] **Security & dependency upgrade**: upgraded transitive `multer` from `2.0.2` to `2.5.0` via `pnpm-workspace.yaml` overrides (`@nestjs/platform-express@10.4.22`), verified no file-upload routes are exposed in `apps/api/src/`, and verified all API tests pass.
+- [x] **Android EAS & QA workflow**: added `apps/mobile/eas.json` (`development` APK, `preview` internal APK, `production` AAB) and updated `docs/ANDROID_QA_PROCEDURE.md`. Runtime device/emulator testing remains pending because `adb`/emulator are not installed on this machine.
+- [x] **Staging & production readiness**: added `apps/api/Dockerfile`, `docker-compose.staging.yml`, expanded `.env.example` with optional payment/notification provider variables, enhanced `loadtests/pk-groceries-k6.js` for 50–500 VU profiles across customer/admin/POS endpoints, and added `docs/BACKUP_AND_RECOVERY.md` and `docs/OWNER_DATA_ENTRY_GUIDE.md`.
+- [x] **Import validation**: added integration test coverage for invalid price (`-10`), invalid image URL, and missing category slug on `POST /v1/admin/products/import`.
+
+**Verification:** `pnpm format:check`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build` (API, Web, Admin, Expo Android bundle), and `pnpm test:e2e` (Playwright Chromium) all passed.

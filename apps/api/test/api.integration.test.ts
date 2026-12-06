@@ -1361,6 +1361,67 @@ test('API integration: registration, admin authorization, categories, stock, car
   );
   assert.equal(duplicateImportRes.response.status, 409);
 
+  const invalidImportPrice = await request(
+    '/v1/admin/products/import',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        rows: [
+          {
+            name: `Bad Price ${suffix}`,
+            sku: `BAD-P-${suffix}`,
+            categorySlug: `integration-${suffix}`,
+            pricePaise: -10,
+            unitLabel: '1 kg',
+          },
+        ],
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(invalidImportPrice.response.status, 400);
+
+  const invalidImportImage = await request(
+    '/v1/admin/products/import',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        rows: [
+          {
+            name: `Bad Image ${suffix}`,
+            sku: `BAD-I-${suffix}`,
+            categorySlug: `integration-${suffix}`,
+            pricePaise: 1000,
+            imageUrl: 'not-a-valid-url',
+            unitLabel: '1 kg',
+          },
+        ],
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(invalidImportImage.response.status, 400);
+
+  const missingCategoryImport = await request(
+    '/v1/admin/products/import',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        rows: [
+          {
+            name: `Missing Cat ${suffix}`,
+            sku: `BAD-C-${suffix}`,
+            categorySlug: 'nonexistent-category-slug',
+            pricePaise: 1000,
+            unitLabel: '1 kg',
+          },
+        ],
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(missingCategoryImport.response.status, 400);
+
   const importedProdId = importRes.body?.products?.[0]?.id;
   if (importedProdId) {
     await prisma.stockMovement.deleteMany({ where: { productId: importedProdId } });
