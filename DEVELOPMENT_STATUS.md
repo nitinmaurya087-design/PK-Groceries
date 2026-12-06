@@ -227,4 +227,6 @@ This is the working implementation roadmap. A phase is marked complete only when
 
 **Manual checks not run:** Expo was bundled but not installed on a physical Android device or emulator. No production database migration, deployed browser, offline-network, or staff hardware test was run.
 
+- Latest verified implementation commit SHA: `0d19c97897418310584002885f52fa2a50752449`. The following status-only commit records this SHA; the final pushed Git HEAD is reported separately.
+
 **Next priority after this phase:** add production-safe retention for expired auth-token history and configuration checks for trusted proxy/CORS/session-cookie settings; then Android emulator/device validation. Payment adapters, confirmed store catalogue and delivery data, notification providers, backups/restore, and measured load tests remain unimplemented.
