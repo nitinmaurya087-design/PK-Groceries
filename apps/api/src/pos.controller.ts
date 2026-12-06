@@ -4,6 +4,7 @@ import {
   Controller,
   Post,
   Body,
+  Headers,
   UseGuards,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -14,13 +15,25 @@ import { RolesGuard } from './auth/roles.guard';
 import { Roles } from './auth/roles';
 import { PrismaService } from './prisma.service';
 import { calculateSubtotalPaise } from './order-pricing';
+import {
+  assertSameRequest,
+  fingerprintRequest,
+  isUniqueConflict,
+  requireIdempotencyKey,
+} from './idempotency';
 
 @Controller('v1/admin/pos')
 @UseGuards(AuthGuard, RolesGuard)
 @Roles('ADMIN', 'STAFF')
 export class PosController {
   constructor(private readonly prisma: PrismaService) {}
-  @Post('sales') async sell(@CurrentUser() staff: AuthUser, @Body() body: unknown) {
+  @Post('sales')
+  async sell(
+    @CurrentUser() staff: AuthUser,
+    @Headers('idempotency-key') headerKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    const idempotencyKey = requireIdempotencyKey(headerKey);
     const parsed = posSaleSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const quantities = new Map<string, number>();
@@ -29,6 +42,22 @@ export class PosController {
       if (quantity > 99)
         throw new BadRequestException('Each product quantity is limited to 99 per sale.');
       quantities.set(item.productId, quantity);
+    }
+    const canonicalInput = {
+      items: [...quantities.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([productId, quantity]) => ({ productId, quantity })),
+      notes: parsed.data.notes ?? null,
+    };
+    const idempotencyScope = `POS:${staff.sub}`;
+    const idempotencyHash = fingerprintRequest(canonicalInput);
+    const replay = await this.prisma.order.findUnique({
+      where: { idempotencyScope_idempotencyKey: { idempotencyScope, idempotencyKey } },
+      include: { items: true },
+    });
+    if (replay) {
+      assertSameRequest(replay.idempotencyHash, idempotencyHash);
+      return replay;
     }
     try {
       return await this.prisma.$transaction(
@@ -73,6 +102,9 @@ export class PosController {
               deliveryPaise: 0,
               discountPaise: 0,
               totalPaise: subtotalPaise,
+              idempotencyScope,
+              idempotencyKey,
+              idempotencyHash,
               ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
               items: {
                 create: lines.map(({ product, quantity }) => ({
@@ -108,6 +140,16 @@ export class PosController {
         { isolationLevel: 'Serializable' },
       );
     } catch (error) {
+      if (isUniqueConflict(error) || isSerializationConflict(error)) {
+        const existing = await this.prisma.order.findUnique({
+          where: { idempotencyScope_idempotencyKey: { idempotencyScope, idempotencyKey } },
+          include: { items: true },
+        });
+        if (existing) {
+          assertSameRequest(existing.idempotencyHash, idempotencyHash);
+          return existing;
+        }
+      }
       if (isSerializationConflict(error))
         throw new ConflictException(
           'Inventory changed during the sale. Refresh the cart and retry.',

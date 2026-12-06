@@ -209,3 +209,22 @@ This is the working implementation roadmap. A phase is marked complete only when
 **Next priority:** add retention cleanup and production proxy/security configuration validation for sessions, then test refresh and delivery flows on an Android emulator/device using owner-confirmed delivery settings.
 
 - Latest verified implementation commit SHA: `4a63890cf61ad4ae0be695ae378eba386e8013a3`. This follow-up tightens refresh-token reuse handling and coordinates browser refresh across tabs. The following status-only commit records this final code SHA; final Git HEAD is reported separately after push.
+
+## Phase 16 — Durable checkout and POS idempotency
+
+- [x] Add nullable order idempotency scope, key, and SHA-256 request fingerprint fields with a unique scope/key index. Existing order rows remain valid and no data reset or prior migration edit was needed.
+- [x] Require a valid `Idempotency-Key` on customer order creation and admin POS sales. Scope by authenticated customer or staff ID; return the original order for a same-payload replay and `409 Conflict` for a changed payload.
+- [x] Recover concurrent duplicate submissions after a unique-index or serializable transaction conflict by loading and returning the winning order. Inventory/order writes stay atomic in the existing serializable transaction.
+- [x] Send stable retry keys from website checkout, Expo checkout, and the admin POS while the same request remains active; lock POS quantity controls during sale submission and generate a new key for a changed cart.
+- [x] Extend API integration coverage for a missing key, sequential checkout replay, changed-payload rejection, simultaneous duplicate checkout, POS replay, changed POS payload, and single stock deduction.
+- [x] Document request headers, replay behavior, scope, migration, and local migration/client-generation commands in README.
+
+**Migration:** added and applied locally without resetting database records: `packages/database/prisma/migrations/20261206100000_add_order_idempotency/migration.sql`. It adds three nullable columns and a unique index to `Order`; nullable fields leave existing orders unaffected.
+
+**Verification:** `pnpm typecheck`, `pnpm lint`, `pnpm test` (9 assertions across 5 shared-schema, 3 pricing, and 1 API integration test), `pnpm format:check`, Prisma validation and migration status, `pnpm build` (web, admin, API, Expo Android JS export), and `pnpm exec playwright test` (1 Chromium customer/admin/POS journey) passed. The integration journey covers missing keys, exact replay, payload mismatch, simultaneous duplicate checkout, and POS replay with one stock decrement. The initial concurrency expectation was updated to account for both same-key callers receiving the same successful order. Builds emitted existing Next.js ESLint-plugin warnings, expected API connection-refused messages during static rendering without a development API, and Expo's `NO_COLOR` warning; all builds completed successfully.
+
+**Limitations:** the test is API-level against local PostgreSQL; no hardware/browser offline retry or mobile runtime test is covered here. Client retry keys live for the current screen instance. A reload after an ambiguous network outcome can generate a new key, so durable cross-restart retry identity remains future work.
+
+**Manual checks not run:** Expo was bundled but not installed on a physical Android device or emulator. No production database migration, deployed browser, offline-network, or staff hardware test was run.
+
+**Next priority after this phase:** add production-safe retention for expired auth-token history and configuration checks for trusted proxy/CORS/session-cookie settings; then Android emulator/device validation. Payment adapters, confirmed store catalogue and delivery data, notification providers, backups/restore, and measured load tests remain unimplemented.

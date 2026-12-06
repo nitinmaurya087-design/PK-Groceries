@@ -50,9 +50,17 @@ type ApiBody = {
   removed?: boolean;
 };
 
-async function request(path: string, init: RequestInit = {}, token?: string) {
+async function request(
+  path: string,
+  init: RequestInit = {},
+  token?: string,
+  idempotencyKey?: string,
+) {
   const headers = new Headers(init.headers);
   if (init.body) headers.set('Content-Type', 'application/json');
+  if (init.method === 'POST' && (path === '/v1/orders' || path === '/v1/admin/pos/sales')) {
+    headers.set('Idempotency-Key', idempotencyKey ?? randomUUID());
+  }
   if (token) headers.set('Authorization', `Bearer ${token}`);
   const response = await fetch(`${base}/api${path}`, { ...init, headers });
   return { response, body: (await response.json().catch(() => null)) as ApiBody | null };
@@ -105,9 +113,15 @@ after(async () => {
     });
   else await prisma.storeSettings.deleteMany({ where: { id: 1 } });
   await prisma.order.deleteMany({
-    where: { id: { in: [orderId, ...extraOrderIds].filter(Boolean) } },
+    where: {
+      OR: [
+        { id: { in: [orderId, ...extraOrderIds].filter(Boolean) } },
+        { userId: { in: [customerId, adminId].filter(Boolean) } },
+      ],
+    },
   });
   if (productId) {
+    await prisma.orderItem.deleteMany({ where: { productId } });
     await prisma.cartItem.deleteMany({ where: { productId } });
     await prisma.stockMovement.deleteMany({ where: { productId } });
     await prisma.product.deleteMany({ where: { id: productId } });
@@ -320,6 +334,13 @@ test('API integration: registration, admin authorization, categories, stock, car
     { method: 'PATCH', body: JSON.stringify({ productId, quantity: 2 }) },
     customerToken,
   );
+  const missingCheckoutKey = await request(
+    '/v1/orders',
+    { method: 'POST', body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE' }) },
+    customerToken,
+    '',
+  );
+  assert.equal(missingCheckoutKey.response.status, 400);
   const address = await request(
     '/v1/addresses',
     {
@@ -344,15 +365,36 @@ test('API integration: registration, admin authorization, categories, stock, car
     customerToken,
   );
   assert.equal(changedAddress.body?.line1, '14 Test Road');
+  const checkoutKey = randomUUID();
   const placed = await request(
     '/v1/orders',
     { method: 'POST', body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE' }) },
     customerToken,
+    checkoutKey,
   );
   assert.equal(placed.response.status, 201);
   orderId = placed.body?.id ?? '';
   assert.equal(placed.body?.totalPaise, 478);
   assert.equal((await prisma.product.findUniqueOrThrow({ where: { id: productId } })).stockQty, 2);
+  const replayedOrder = await request(
+    '/v1/orders',
+    { method: 'POST', body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE' }) },
+    customerToken,
+    checkoutKey,
+  );
+  assert.equal(replayedOrder.response.status, 201);
+  assert.equal(replayedOrder.body?.id, orderId);
+  assert.equal((await prisma.product.findUniqueOrThrow({ where: { id: productId } })).stockQty, 2);
+  const reusedCheckoutKey = await request(
+    '/v1/orders',
+    {
+      method: 'POST',
+      body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE', notes: 'different request' }),
+    },
+    customerToken,
+    checkoutKey,
+  );
+  assert.equal(reusedCheckoutKey.response.status, 409);
   const canceled = await request(`/v1/orders/${orderId}/cancel`, { method: 'POST' }, customerToken);
   assert.equal(canceled.response.status, 201);
   assert.equal(canceled.body?.status, 'CANCELLED');
@@ -457,20 +499,28 @@ test('API integration: registration, admin authorization, categories, stock, car
     { method: 'POST', body: JSON.stringify({ productId, quantity: 1 }) },
     customerToken,
   );
+  const concurrentCheckoutKey = randomUUID();
   const concurrentOrders = await Promise.all([
     request(
       '/v1/orders',
       { method: 'POST', body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE' }) },
       customerToken,
+      concurrentCheckoutKey,
     ),
     request(
       '/v1/orders',
       { method: 'POST', body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE' }) },
       customerToken,
+      concurrentCheckoutKey,
     ),
   ]);
-  assert.equal(concurrentOrders.filter((result) => result.response.status === 201).length, 1);
-  assert.ok(concurrentOrders.every((result) => [201, 400, 409].includes(result.response.status)));
+  assert.ok(
+    concurrentOrders.every((result) => result.response.status === 201),
+    JSON.stringify(
+      concurrentOrders.map((result) => ({ status: result.response.status, body: result.body })),
+    ),
+  );
+  assert.equal(concurrentOrders[0].body?.id, concurrentOrders[1].body?.id);
   assert.equal(
     (await prisma.product.findUniqueOrThrow({ where: { id: productId } })).stockQty,
     beforeConcurrentCheckout - 1,
@@ -567,4 +617,39 @@ test('API integration: registration, admin authorization, categories, stock, car
   const logoutCurrent = await request('/v1/auth/logout', { method: 'POST' }, customerToken);
   assert.equal(logoutCurrent.response.status, 200);
   assert.equal((await request('/v1/cart', {}, customerToken)).response.status, 401);
+
+  const posKey = randomUUID();
+  const posBody = { items: [{ productId, quantity: 1 }] };
+  const posSale = await request(
+    '/v1/admin/pos/sales',
+    { method: 'POST', body: JSON.stringify(posBody) },
+    adminToken,
+    posKey,
+  );
+  assert.equal(posSale.response.status, 201, JSON.stringify(posSale.body));
+  if (posSale.body?.id) extraOrderIds.push(posSale.body.id);
+  const stockAfterPos = (await prisma.product.findUniqueOrThrow({ where: { id: productId } }))
+    .stockQty;
+  const replayedPos = await request(
+    '/v1/admin/pos/sales',
+    { method: 'POST', body: JSON.stringify(posBody) },
+    adminToken,
+    posKey,
+  );
+  assert.equal(replayedPos.response.status, 201);
+  assert.equal(replayedPos.body?.id, posSale.body?.id);
+  assert.equal(
+    (await prisma.product.findUniqueOrThrow({ where: { id: productId } })).stockQty,
+    stockAfterPos,
+  );
+  const changedPos = await request(
+    '/v1/admin/pos/sales',
+    {
+      method: 'POST',
+      body: JSON.stringify({ items: [{ productId, quantity: 2 }] }),
+    },
+    adminToken,
+    posKey,
+  );
+  assert.equal(changedPos.response.status, 409);
 });

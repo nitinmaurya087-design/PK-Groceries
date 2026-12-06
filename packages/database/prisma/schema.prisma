@@ -208,6 +208,9 @@ model Order {
   discountPaise     Int           @default(0)
   totalPaise        Int
   notes             String?
+  idempotencyScope  String?
+  idempotencyKey    String?
+  idempotencyHash   String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   user              User          @relation(fields: [userId], references: [id])
@@ -217,6 +220,7 @@ model Order {
   @@index([userId, createdAt])
   @@index([status, createdAt])
   @@index([channel, createdAt])
+  @@unique([idempotencyScope, idempotencyKey])
 }
 
 model OrderItem {

@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { adminRequest } from '@/lib/api';
 type Product = {
@@ -18,6 +18,7 @@ export default function PosPage() {
   const [error, setError] = useState('');
   const [sale, setSale] = useState<Sale | null>(null);
   const [busy, setBusy] = useState(false);
+  const requestKey = useRef<{ fingerprint: string; key: string } | null>(null);
   async function load() {
     setProducts(await adminRequest<Product[]>('/v1/admin/products'));
   }
@@ -28,18 +29,25 @@ export default function PosPage() {
   const lines = available.filter((p) => (quantities[p.id] ?? 0) > 0);
   const total = lines.reduce((sum, p) => sum + p.pricePaise * (quantities[p.id] ?? 0), 0);
   async function recordSale() {
+    const payload = {
+      items: lines.map((p) => ({ productId: p.id, quantity: quantities[p.id] })),
+    };
+    const fingerprint = JSON.stringify(payload);
+    if (requestKey.current?.fingerprint !== fingerprint) {
+      requestKey.current = { fingerprint, key: crypto.randomUUID() };
+    }
     setBusy(true);
     setError('');
     setSale(null);
     try {
       const result = await adminRequest<Sale>('/v1/admin/pos/sales', {
         method: 'POST',
-        body: JSON.stringify({
-          items: lines.map((p) => ({ productId: p.id, quantity: quantities[p.id] })),
-        }),
+        headers: { 'Idempotency-Key': requestKey.current.key },
+        body: JSON.stringify(payload),
       });
       setSale(result);
       setQuantities({});
+      requestKey.current = null;
       await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Cash sale could not be recorded.');
@@ -99,7 +107,7 @@ export default function PosPage() {
                 </div>
                 <div className="quantity-stepper">
                   <button
-                    disabled={!quantities[p.id]}
+                    disabled={busy || !quantities[p.id]}
                     onClick={() =>
                       setQuantities({
                         ...quantities,
@@ -111,7 +119,7 @@ export default function PosPage() {
                   </button>
                   <strong>{quantities[p.id] ?? 0}</strong>
                   <button
-                    disabled={(quantities[p.id] ?? 0) >= p.stockQty}
+                    disabled={busy || (quantities[p.id] ?? 0) >= p.stockQty}
                     onClick={() =>
                       setQuantities({ ...quantities, [p.id]: (quantities[p.id] ?? 0) + 1 })
                     }

@@ -1,5 +1,5 @@
 'use client';
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiRequest } from '@/lib/api';
 type Address = {
@@ -42,6 +42,7 @@ export function CheckoutForm() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [ready, setReady] = useState(false);
+  const requestKey = useRef<{ fingerprint: string; key: string } | null>(null);
   useEffect(() => {
     void import('@/lib/api').then(({ customerSession }) =>
       customerSession().then((signedIn) => {
@@ -102,9 +103,17 @@ export function CheckoutForm() {
         paymentMethod: method,
         ...(method !== 'PAY_AT_STORE' ? { addressId } : {}),
       };
+      const fingerprint = JSON.stringify(payload);
+      if (requestKey.current?.fingerprint !== fingerprint) {
+        requestKey.current = { fingerprint, key: crypto.randomUUID() };
+      }
       const order = await apiRequest<{ id: string }>(
         '/v1/orders',
-        { method: 'POST', body: JSON.stringify(payload) },
+        {
+          method: 'POST',
+          headers: { 'Idempotency-Key': requestKey.current.key },
+          body: JSON.stringify(payload),
+        },
         true,
       );
       router.push(`/orders/${order.id}`);

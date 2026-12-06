@@ -76,6 +76,13 @@ pnpm --filter @pk-groceries/database db:seed
 - Cookie-authenticated state-changing requests require an exact match to a configured `CORS_ORIGINS` value. Keep `CORS_ORIGINS` limited to trusted web origins. Native requests use bearer access tokens. Authenticated requests verify JWT expiry, session revocation/expiry, active user status, and the current database role.
 - The additive migration `20261205160152_add_auth_sessions` adds `AuthSession` and hashed `SessionRefreshToken` tables and indexes. Apply existing migrations without resetting data using `pnpm exec dotenv run -f .env -- pnpm --filter @pk-groceries/database db:migrate`; validate with `pnpm exec dotenv run -f .env -- pnpm --filter @pk-groceries/database exec prisma validate`. To create future development migrations, use `pnpm --filter @pk-groceries/database db:dev --name <migration_name>` against a disposable/dev database.
 
+## Checkout and POS retry safety
+
+- Every `POST /api/v1/orders` and `POST /api/v1/admin/pos/sales` request must include an `Idempotency-Key` header with 16–128 letters, numbers, dots, underscores, tildes, or hyphens.
+- Keys are scoped to the authenticated customer or staff account and endpoint. Repeating the same key and same validated request returns the original order response; reusing a key with a different request returns HTTP `409`. Concurrent duplicate submissions resolve to the same order and deduct inventory once.
+- The API stores a SHA-256 request fingerprint and the key on the resulting order; it stores no payment credentials. Web/mobile checkout and the admin POS retain the key while retrying the same request. A changed request receives a new key.
+- The additive migration `20261206100000_add_order_idempotency` adds nullable idempotency columns and a unique scope/key index to `Order`, preserving existing orders. Apply it and other pending migrations with `pnpm exec dotenv run -f .env -- pnpm --filter @pk-groceries/database db:migrate`, then regenerate the Prisma client with `pnpm --filter @pk-groceries/database db:generate`.
+
 Environment variables relevant to sessions: `JWT_SECRET` (production must be at least 32 characters), `NODE_ENV`, `DATABASE_URL`, `CORS_ORIGINS`, and `NEXT_PUBLIC_API_URL` / `EXPO_PUBLIC_API_URL` for app API routing. Access lifetime (10 minutes) and refresh lifetime (30 days) are currently code constants. Do not commit `.env` or real secrets.
 
 API exceptions use a stable `{ "code", "message", "requestId" }` JSON shape and `X-Request-Id` header. Unhandled server errors return a generic message while logging request ID, route, and server-side error details.

@@ -4,6 +4,7 @@ import {
   Controller,
   ServiceUnavailableException,
   Get,
+  Headers,
   Param,
   Post,
   Body,
@@ -15,6 +16,12 @@ import { AuthGuard } from './auth/auth.guard';
 import { AuthUser, CurrentUser } from './auth/current-user';
 import { PrismaService } from './prisma.service';
 import { calculateSubtotalPaise } from './order-pricing';
+import {
+  assertSameRequest,
+  fingerprintRequest,
+  isUniqueConflict,
+  requireIdempotencyKey,
+} from './idempotency';
 
 @Controller('v1/orders')
 @UseGuards(AuthGuard)
@@ -111,10 +118,25 @@ export class OrdersController {
       return { cartId: cart.id, added, unavailable };
     });
   }
-  @Post() async create(@CurrentUser() user: AuthUser, @Body() body: unknown) {
+  @Post() async create(
+    @CurrentUser() user: AuthUser,
+    @Headers('idempotency-key') headerKey: string | undefined,
+    @Body() body: unknown,
+  ) {
+    const idempotencyKey = requireIdempotencyKey(headerKey);
     const parsed = createOrderSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const input = parsed.data;
+    const idempotencyScope = `ONLINE:${user.sub}`;
+    const idempotencyHash = fingerprintRequest(input);
+    const replay = await this.prisma.order.findUnique({
+      where: { idempotencyScope_idempotencyKey: { idempotencyScope, idempotencyKey } },
+      include: { items: true, events: { orderBy: { createdAt: 'asc' } } },
+    });
+    if (replay) {
+      assertSameRequest(replay.idempotencyHash, idempotencyHash);
+      return replay;
+    }
     const settings = await this.prisma.storeSettings.findUnique({ where: { id: 1 } });
     if (input.paymentMethod === 'PAY_AT_STORE' && settings?.pickupEnabled === false)
       throw new ServiceUnavailableException('Pickup is currently unavailable.');
@@ -202,6 +224,9 @@ export class OrdersController {
               deliveryPaise,
               discountPaise: 0,
               totalPaise: subtotalPaise + deliveryPaise,
+              idempotencyScope,
+              idempotencyKey,
+              idempotencyHash,
               ...(input.notes ? { notes: input.notes } : {}),
               items: {
                 create: cart.items.map(({ product, quantity }) => ({
@@ -225,6 +250,20 @@ export class OrdersController {
         { isolationLevel: 'Serializable' },
       );
     } catch (error) {
+      if (
+        error instanceof ConflictException ||
+        isSerializationConflict(error) ||
+        isUniqueConflict(error)
+      ) {
+        const existing = await this.prisma.order.findUnique({
+          where: { idempotencyScope_idempotencyKey: { idempotencyScope, idempotencyKey } },
+          include: { items: true, events: { orderBy: { createdAt: 'asc' } } },
+        });
+        if (existing) {
+          assertSameRequest(existing.idempotencyHash, idempotencyHash);
+          return existing;
+        }
+      }
       if (error instanceof ConflictException) throw error;
       if (isSerializationConflict(error)) {
         throw new ConflictException(

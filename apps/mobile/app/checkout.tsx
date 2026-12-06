@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { apiRequest, getToken } from '../lib/api';
@@ -36,6 +36,7 @@ export default function CheckoutScreen() {
   const [addressId, setAddressId] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const requestKey = useRef<{ fingerprint: string; key: string } | null>(null);
   useEffect(() => {
     void getToken().then(async (token) => {
       if (!token) {
@@ -90,15 +91,23 @@ export default function CheckoutScreen() {
     }
     setBusy(true);
     try {
+      const payload =
+        fulfilment === 'PICKUP'
+          ? { paymentMethod: 'PAY_AT_STORE' as const }
+          : { paymentMethod: 'CASH_ON_DELIVERY' as const, addressId };
+      const fingerprint = JSON.stringify(payload);
+      if (requestKey.current?.fingerprint !== fingerprint) {
+        requestKey.current = {
+          fingerprint,
+          key: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        };
+      }
       const order = await apiRequest<{ id: string }>(
         '/v1/orders',
         {
           method: 'POST',
-          body: JSON.stringify(
-            fulfilment === 'PICKUP'
-              ? { paymentMethod: 'PAY_AT_STORE' }
-              : { paymentMethod: 'CASH_ON_DELIVERY', addressId },
-          ),
+          headers: { 'Idempotency-Key': requestKey.current.key },
+          body: JSON.stringify(payload),
         },
         true,
       );
