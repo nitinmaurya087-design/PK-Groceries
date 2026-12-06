@@ -1,11 +1,13 @@
-import { Controller, Get, NotFoundException, Query, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, NotFoundException, Query, UseGuards } from '@nestjs/common';
 import { hash } from 'bcryptjs';
 import { z } from 'zod';
 import { AuthGuard } from './auth/auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { Roles } from './auth/roles';
+import { evaluateIntegrationReadiness } from './config-readiness';
 import { AuthUser, CurrentUser } from './auth/current-user';
 import { Prisma, PrismaService } from './prisma.service';
+import { StorageService } from './storage.service';
 import { categoryInputSchema, productInputSchema, productUpdateSchema } from '@pk-groceries/shared';
 import { BadRequestException, ConflictException, Body, Param, Patch, Post } from '@nestjs/common';
 
@@ -53,16 +55,187 @@ const importProductsSchema = z
     'Duplicate SKUs found inside the import batch.',
   );
 
+const variantInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(80),
+    sku: z.string().trim().min(2).max(60),
+    barcode: z.string().trim().max(80).optional().nullable(),
+    pricePaise: z.number().int().nonnegative(),
+    comparePaise: z.number().int().nonnegative().optional().nullable(),
+    stockQty: z.number().int().nonnegative().default(0),
+    lowStockAt: z.number().int().min(0).max(100000).default(5),
+    isActive: z.boolean().default(true),
+    sortOrder: z.number().int().min(0).max(10000).default(0),
+  })
+  .strict();
+
+const variantUpdateSchema = variantInputSchema
+  .partial()
+  .refine((d) => Object.keys(d).length > 0, 'Provide at least one field to update.');
+
+const imageUploadSchema = z
+  .object({
+    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+    base64Data: z.string().min(8).max(4_000_000),
+    altText: z.string().trim().max(200).optional().nullable(),
+    isPrimary: z.boolean().default(false),
+  })
+  .strict();
+
 @Controller('v1/admin')
 @UseGuards(AuthGuard, RolesGuard)
 @Roles('ADMIN', 'STAFF')
 export class AdminController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
   @Get('products') products() {
     return this.prisma.product.findMany({
-      include: { category: { select: { id: true, name: true } } },
+      include: {
+        category: { select: { id: true, name: true } },
+        variants: { orderBy: { sortOrder: 'asc' } },
+        images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }] },
+      },
       orderBy: { createdAt: 'desc' },
     });
+  }
+  @Post('products/:id/variants')
+  async createVariant(
+    @CurrentUser() actor: AuthUser,
+    @Param('id') productId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = variantInputSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      select: { id: true },
+    });
+    if (!product) throw new NotFoundException('Product not found.');
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const variant = await tx.productVariant.create({
+          data: {
+            productId,
+            name: parsed.data.name,
+            sku: parsed.data.sku,
+            pricePaise: parsed.data.pricePaise,
+            stockQty: parsed.data.stockQty,
+            lowStockAt: parsed.data.lowStockAt,
+            isActive: parsed.data.isActive,
+            sortOrder: parsed.data.sortOrder,
+            ...(parsed.data.barcode !== undefined ? { barcode: parsed.data.barcode } : {}),
+            ...(parsed.data.comparePaise !== undefined
+              ? { comparePaise: parsed.data.comparePaise }
+              : {}),
+          },
+        });
+        if (parsed.data.stockQty > 0) {
+          await tx.stockMovement.create({
+            data: {
+              productId,
+              variantId: variant.id,
+              quantity: parsed.data.stockQty,
+              reason: `VARIANT_CREATED:${actor.sub}`,
+            },
+          });
+        }
+        return variant;
+      });
+    } catch (error) {
+      if (isUniqueError(error)) throw new ConflictException('This variant SKU is already in use.');
+      throw error;
+    }
+  }
+  @Patch('products/:id/variants/:variantId')
+  async updateVariant(
+    @Param('id') productId: string,
+    @Param('variantId') variantId: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = variantUpdateSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const existing = await this.prisma.productVariant.findFirst({
+      where: { id: variantId, productId },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundException('Variant not found.');
+    const update = Object.fromEntries(
+      Object.entries(parsed.data).filter(([, value]) => value !== undefined),
+    ) as Prisma.ProductVariantUncheckedUpdateInput;
+    try {
+      return await this.prisma.productVariant.update({ where: { id: variantId }, data: update });
+    } catch (error) {
+      if (isUniqueError(error)) throw new ConflictException('This variant SKU is already in use.');
+      throw error;
+    }
+  }
+  @Delete('products/:id/variants/:variantId')
+  async deleteVariant(@Param('id') productId: string, @Param('variantId') variantId: string) {
+    const existing = await this.prisma.productVariant.findFirst({
+      where: { id: variantId, productId },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundException('Variant not found.');
+    await this.prisma.productVariant.delete({ where: { id: variantId } });
+    return { deleted: true };
+  }
+  @Post('products/:id/images')
+  async uploadProductImage(@Param('id') productId: string, @Body() body: unknown) {
+    const parsed = imageUploadSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const product = await this.prisma.product.findUnique({
+      where: { id: productId },
+      include: { images: { select: { id: true } } },
+    });
+    if (!product) throw new NotFoundException('Product not found.');
+    const saved = await this.storage.saveProductImage({
+      mimeType: parsed.data.mimeType,
+      base64Data: parsed.data.base64Data,
+    });
+    const makePrimary = parsed.data.isPrimary || product.images.length === 0;
+    return this.prisma.$transaction(async (tx) => {
+      if (makePrimary) {
+        await tx.productImage.updateMany({ where: { productId }, data: { isPrimary: false } });
+        await tx.product.update({ where: { id: productId }, data: { imageUrl: saved.url } });
+      }
+      return tx.productImage.create({
+        data: {
+          productId,
+          url: saved.url,
+          storageKey: saved.storageKey,
+          isPrimary: makePrimary,
+          ...(parsed.data.altText !== undefined ? { altText: parsed.data.altText } : {}),
+        },
+      });
+    });
+  }
+  @Patch('products/:id/images/:imageId/primary')
+  async setPrimaryImage(@Param('id') productId: string, @Param('imageId') imageId: string) {
+    const image = await this.prisma.productImage.findFirst({
+      where: { id: imageId, productId },
+    });
+    if (!image) throw new NotFoundException('Image not found.');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.productImage.updateMany({ where: { productId }, data: { isPrimary: false } });
+      const updated = await tx.productImage.update({
+        where: { id: imageId },
+        data: { isPrimary: true },
+      });
+      await tx.product.update({ where: { id: productId }, data: { imageUrl: image.url } });
+      return updated;
+    });
+  }
+  @Delete('products/:id/images/:imageId')
+  async deleteProductImage(@Param('id') productId: string, @Param('imageId') imageId: string) {
+    const image = await this.prisma.productImage.findFirst({
+      where: { id: imageId, productId },
+    });
+    if (!image) throw new NotFoundException('Image not found.');
+    await this.prisma.productImage.delete({ where: { id: imageId } });
+    await this.storage.deleteProductImage(image.storageKey);
+    return { deleted: true };
   }
   @Post('products') async createProduct(@CurrentUser() actor: AuthUser, @Body() body: unknown) {
     const parsed = productInputSchema.safeParse(body);
@@ -253,59 +426,106 @@ export class AdminController {
   }
   @Get('dashboard') async dashboard(@Query('days') daysParam?: string) {
     const days = Math.min(365, Math.max(1, Number(daysParam) || 1));
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const start = new Date(todayStart);
     if (days > 1) {
       start.setDate(start.getDate() - (days - 1));
     }
-    const [orders, products, customers, stockItems, sales, recentOrders, topItems, channelGroups] =
-      await Promise.all([
-        this.prisma.order.count({ where: { createdAt: { gte: start } } }),
-        this.prisma.product.count({ where: { isActive: true } }),
-        this.prisma.user.count({ where: { role: 'CUSTOMER', isActive: true } }),
-        this.prisma.product.findMany({
-          where: { isActive: true, isDemo: false },
-          select: { stockQty: true, lowStockAt: true },
-        }),
-        this.prisma.order.aggregate({
-          where: { createdAt: { gte: start }, paymentStatus: 'PAID' },
-          _sum: { totalPaise: true },
-          _count: { id: true },
-        }),
-        this.prisma.order.findMany({
-          orderBy: { createdAt: 'desc' },
-          take: 5,
-          select: {
-            id: true,
-            orderNumber: true,
-            status: true,
-            paymentStatus: true,
-            channel: true,
-            totalPaise: true,
-            createdAt: true,
+    const [
+      ordersInPeriod,
+      todaysOrders,
+      totalOrders,
+      pendingOrders,
+      completedOrders,
+      cancelledOrders,
+      refundStats,
+      activeProducts,
+      totalProducts,
+      customers,
+      stockItems,
+      sales,
+      recentOrders,
+      topItems,
+      channelGroups,
+    ] = await Promise.all([
+      this.prisma.order.count({ where: { createdAt: { gte: start } } }),
+      this.prisma.order.count({ where: { createdAt: { gte: todayStart } } }),
+      this.prisma.order.count(),
+      this.prisma.order.count({
+        where: {
+          createdAt: { gte: start },
+          status: {
+            in: ['PENDING', 'CONFIRMED', 'PACKING', 'READY_FOR_PICKUP', 'OUT_FOR_DELIVERY'],
           },
-        }),
-        this.prisma.orderItem.groupBy({
-          by: ['productId', 'productName'],
-          _sum: { quantity: true, lineTotalPaise: true },
-          orderBy: { _sum: { quantity: 'desc' } },
-          take: 5,
-        }),
-        this.prisma.order.groupBy({
-          by: ['channel'],
-          where: { createdAt: { gte: start }, paymentStatus: 'PAID' },
-          _count: { id: true },
-          _sum: { totalPaise: true },
-        }),
-      ]);
-    const lowStock = stockItems.filter((item) => item.stockQty <= item.lowStockAt).length;
+        },
+      }),
+      this.prisma.order.count({ where: { createdAt: { gte: start }, status: 'DELIVERED' } }),
+      this.prisma.order.count({ where: { createdAt: { gte: start }, status: 'CANCELLED' } }),
+      this.prisma.orderRefund.aggregate({
+        where: { createdAt: { gte: start } },
+        _sum: { amountPaise: true },
+        _count: { id: true },
+      }),
+      this.prisma.product.count({ where: { isActive: true } }),
+      this.prisma.product.count(),
+      this.prisma.user.count({ where: { role: 'CUSTOMER', isActive: true } }),
+      this.prisma.product.findMany({
+        where: { isActive: true, isDemo: false },
+        select: { stockQty: true, lowStockAt: true },
+      }),
+      this.prisma.order.aggregate({
+        where: { createdAt: { gte: start }, paymentStatus: 'PAID' },
+        _sum: { totalPaise: true },
+        _count: { id: true },
+      }),
+      this.prisma.order.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 5,
+        select: {
+          id: true,
+          orderNumber: true,
+          status: true,
+          paymentStatus: true,
+          channel: true,
+          totalPaise: true,
+          createdAt: true,
+        },
+      }),
+      this.prisma.orderItem.groupBy({
+        by: ['productId', 'productName'],
+        where: { order: { createdAt: { gte: start }, status: { not: 'CANCELLED' } } },
+        _sum: { quantity: true, lineTotalPaise: true },
+        orderBy: { _sum: { quantity: 'desc' } },
+        take: 5,
+      }),
+      this.prisma.order.groupBy({
+        by: ['channel'],
+        where: { createdAt: { gte: start }, paymentStatus: 'PAID' },
+        _count: { id: true },
+        _sum: { totalPaise: true },
+      }),
+    ]);
+    const outOfStockProducts = stockItems.filter((item) => item.stockQty <= 0).length;
+    const lowStock = stockItems.filter(
+      (item) => item.stockQty > 0 && item.stockQty <= item.lowStockAt,
+    ).length;
     const paidCount = sales._count.id;
     const paidTotalPaise = sales._sum.totalPaise ?? 0;
     return {
-      ordersToday: orders,
-      activeProducts: products,
+      ordersToday: ordersInPeriod,
+      todaysOrders,
+      totalOrders,
+      pendingOrders,
+      completedOrders,
+      cancelledOrders,
+      refundedOrders: refundStats._count.id,
+      refundedTotalPaise: refundStats._sum.amountPaise ?? 0,
+      activeProducts,
+      totalProducts,
       customers,
       lowStockProducts: lowStock,
+      outOfStockProducts,
       verifiedPaidSalesTodayPaise: paidTotalPaise,
       averageOrderValuePaise: paidCount > 0 ? Math.round(paidTotalPaise / paidCount) : 0,
       recentOrders,
@@ -329,6 +549,21 @@ export class AdminController {
     return this.prisma.auditLog.findMany({
       orderBy: { createdAt: 'desc' },
       take: 100,
+    });
+  }
+
+  @Get('config-readiness')
+  async configReadiness() {
+    const [realInStockProducts, settings] = await Promise.all([
+      this.prisma.product.count({
+        where: { isActive: true, isDemo: false, stockQty: { gt: 0 } },
+      }),
+      this.prisma.storeSettings.findUnique({ where: { id: 1 } }),
+    ]);
+    return evaluateIntegrationReadiness({
+      realInStockProducts,
+      deliveryEnabled: settings?.deliveryEnabled ?? false,
+      serviceablePincodesCount: settings?.serviceablePincodes.length ?? 0,
     });
   }
 

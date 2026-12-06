@@ -31,7 +31,9 @@ export const productQuerySchema = z.object({
   categoryId: z.string().cuid().optional(),
   brand: z.string().trim().max(80).optional(),
   inStock: z.enum(['true', 'false']).optional(),
-  sort: z.enum(['featured', 'price_asc', 'price_desc', 'newest', 'name']).optional(),
+  minPricePaise: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  maxPricePaise: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  sort: z.enum(['featured', 'popular', 'price_asc', 'price_desc', 'newest', 'name']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(24),
 });
@@ -104,10 +106,12 @@ export const productUpdateSchema = productInputSchema
   .partial();
 export const addCartItemSchema = z.object({
   productId: z.string().cuid(),
+  variantId: z.string().cuid().optional().nullable(),
   quantity: z.number().int().min(1).max(99),
 });
 export const setCartItemSchema = z.object({
   productId: z.string().cuid(),
+  variantId: z.string().cuid().optional().nullable(),
   quantity: z.number().int().min(0).max(99),
 });
 export const posSaleSchema = z.object({
@@ -118,7 +122,7 @@ export const posSaleSchema = z.object({
 export const createOrderSchema = z
   .object({
     addressId: z.string().cuid().optional(),
-    paymentMethod: z.enum(['CASH_ON_DELIVERY', 'PAY_AT_STORE', 'UPI_MANUAL']),
+    paymentMethod: z.enum(['CASH_ON_DELIVERY', 'PAY_AT_STORE', 'UPI_MANUAL', 'RAZORPAY']),
     couponCode: z.string().trim().min(3).max(32).optional(),
     notes: z.string().trim().max(500).optional(),
   })
@@ -147,3 +151,61 @@ export type PosSaleInput = z.infer<typeof posSaleSchema>;
 export type CreateOrderInput = z.infer<typeof createOrderSchema>;
 export type UserRole = 'CUSTOMER' | 'STAFF' | 'ADMIN';
 export type ApiError = { code: string; message: string; requestId?: string };
+
+export const VERIFIED_STORE_PROFILE = {
+  storeName: 'PK Groceries',
+  ownerName: 'Ghanshyam Maurya',
+  address: 'Musafirkhana, Amethi, Uttar Pradesh, India',
+  openingTime: '06:00',
+  closingTime: '22:00',
+  currency: 'INR',
+  timezone: 'Asia/Kolkata',
+  supportPhone: '+91 8317010462',
+  supportEmail: 'nitinmaurya087@gmail.com',
+  serviceablePincodes: ['227813'],
+  gstRegistered: false,
+} as const;
+
+export const shoppingListSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+});
+
+export const shoppingListItemSchema = z.object({
+  productId: z.string().cuid(),
+  variantId: z.string().cuid().nullable().optional(),
+  quantity: z.number().int().min(1).max(100).default(1),
+});
+
+export const productReviewSchema = z.object({
+  productId: z.string().cuid(),
+  rating: z.number().int().min(1).max(5),
+  comment: z.string().trim().max(1000).optional(),
+});
+
+export const inventoryBatchSchema = z.object({
+  productId: z.string().cuid(),
+  variantId: z.string().cuid().nullable().optional(),
+  batchNumber: z.string().trim().min(1).max(60),
+  purchaseOrderId: z.string().cuid().nullable().optional(),
+  supplierId: z.string().cuid().nullable().optional(),
+  receivedQty: z.number().int().min(1).max(100000),
+  costPaise: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  expiryDate: z.string().datetime().nullable().optional(),
+  notes: z.string().trim().max(250).nullable().optional(),
+});
+
+export const substitutionProposalSchema = z.object({
+  orderItemId: z.string().cuid(),
+  substituteProductId: z.string().cuid(),
+  substituteVariantId: z.string().cuid().nullable().optional(),
+  quantity: z.number().int().min(1).max(100),
+  reason: z.string().trim().min(2).max(240),
+});
+
+export const policySettingsSchema = z.object({
+  privacyPolicyText: z.string().trim().max(10000).nullable().optional(),
+  termsText: z.string().trim().max(10000).nullable().optional(),
+  shippingPolicyText: z.string().trim().max(10000).nullable().optional(),
+  returnPolicyText: z.string().trim().max(10000).nullable().optional(),
+  refundPolicyText: z.string().trim().max(10000).nullable().optional(),
+});

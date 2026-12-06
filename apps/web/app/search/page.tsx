@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { ProductThumbnail } from '@/components/product-thumbnail';
 type Product = {
   id: string;
   slug: string;
@@ -7,13 +8,22 @@ type Product = {
   pricePaise: number;
   stockQty: number;
   isDemo: boolean;
+  imageUrl?: string | null;
+  images?: Array<{ id: string; url: string; altText: string | null; isPrimary: boolean }>;
 };
 type Category = { id: string; name: string; slug: string };
 const api = process.env.API_URL ?? 'http://localhost:4000';
 export default async function SearchPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; categoryId?: string; sort?: string; inStock?: string }>;
+  searchParams: Promise<{
+    q?: string;
+    categoryId?: string;
+    sort?: string;
+    inStock?: string;
+    minPrice?: string;
+    maxPrice?: string;
+  }>;
 }) {
   const params = await searchParams;
   const query = new URLSearchParams();
@@ -21,6 +31,12 @@ export default async function SearchPage({
   if (params.categoryId) query.set('categoryId', params.categoryId);
   if (params.sort) query.set('sort', params.sort);
   if (params.inStock) query.set('inStock', params.inStock);
+  if (params.minPrice && Number(params.minPrice) >= 0) {
+    query.set('minPricePaise', String(Math.round(Number(params.minPrice) * 100)));
+  }
+  if (params.maxPrice && Number(params.maxPrice) >= 0) {
+    query.set('maxPricePaise', String(Math.round(Number(params.maxPrice) * 100)));
+  }
   query.set('pageSize', '50');
   let items: Product[] = [];
   let category: Category | undefined;
@@ -53,9 +69,48 @@ export default async function SearchPage({
             className="search"
             name="q"
             defaultValue={params.q}
-            placeholder="Search products…"
+            placeholder="Search products or SKU…"
             aria-label="Search products"
           />
+          <input
+            name="minPrice"
+            type="number"
+            min="0"
+            defaultValue={params.minPrice}
+            placeholder="Min ₹"
+            aria-label="Minimum price in rupees"
+            style={{ width: 90 }}
+          />
+          <input
+            name="maxPrice"
+            type="number"
+            min="0"
+            defaultValue={params.maxPrice}
+            placeholder="Max ₹"
+            aria-label="Maximum price in rupees"
+            style={{ width: 90 }}
+          />
+          <select name="sort" defaultValue={params.sort ?? ''} aria-label="Sort products">
+            <option value="">Name (A–Z)</option>
+            <option value="popular">Popular</option>
+            <option value="featured">Featured</option>
+            <option value="newest">Newest</option>
+            <option value="price_asc">Price: Low to High</option>
+            <option value="price_desc">Price: High to Low</option>
+          </select>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <input
+              type="checkbox"
+              name="inStock"
+              value="true"
+              defaultChecked={params.inStock === 'true'}
+            />{' '}
+            In stock
+          </label>
+          <button type="submit">Apply</button>
+          <Link href="/search" style={{ alignSelf: 'center', fontSize: 14 }}>
+            Clear filters
+          </Link>
           <select name="sort" defaultValue={params.sort ?? 'name'} aria-label="Sort products">
             <option value="name">Name (A–Z)</option>
             <option value="featured">Featured</option>
@@ -89,9 +144,7 @@ export default async function SearchPage({
       <div className="products">
         {items.map((p) => (
           <article className="product" key={p.id}>
-            <div className="product-art" aria-hidden="true">
-              🥬
-            </div>
+            <ProductThumbnail name={p.name} imageUrl={p.imageUrl} images={p.images} apiBase={api} />
             <h3>
               <Link href={`/products/${p.slug}`}>{p.name}</Link>
             </h3>

@@ -13,6 +13,8 @@
     },
     "preview": {
       "distribution": "internal",
+      "node": "22.14.0",
+      "pnpm": "11.0.0",
       "android": {
         "buildType": "apk"
       }

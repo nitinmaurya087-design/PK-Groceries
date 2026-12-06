@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { apiRequest } from '@/lib/api';
+const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
 type Order = {
   id: string;
   orderNumber: string;
@@ -57,6 +58,15 @@ export default function OrderDetail() {
             <p>Delivery: ₹{(order.deliveryPaise / 100).toFixed(2)}</p>
             <p>
               Total: <strong>₹{(order.totalPaise / 100).toFixed(2)}</strong>
+            </p>
+            <p style={{ marginTop: 10 }}>
+              <a
+                href={`${API}/api/v1/orders/${encodeURIComponent(order.id)}/invoice.pdf`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Download invoice (PDF)
+              </a>
             </p>
           </section>
           <section className="panel" style={{ marginTop: 14 }}>

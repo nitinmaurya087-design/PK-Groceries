@@ -1,7 +1,10 @@
 import { expect, test, type Page } from '@playwright/test';
 import { PrismaClient } from '../packages/database/src';
 
-const prisma = new PrismaClient();
+const ADMIN_URL = process.env.E2E_ADMIN_URL ?? 'http://localhost:3001';
+const API_URL = process.env.E2E_API_URL ?? 'http://localhost:4000';
+const dbUrl = process.env.E2E_DATABASE_URL ?? process.env.DATABASE_URL;
+const prisma = new PrismaClient(dbUrl ? { datasources: { db: { url: dbUrl } } } : undefined);
 const runId = `${Date.now()}${process.pid}`;
 const productName = `Browser Test Grocery ${runId}`;
 const categorySlug = `browser-test-${runId}`;
@@ -78,13 +81,16 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   page,
   browser,
 }) => {
-  const adminEmail = process.env.ADMIN_EMAIL;
-  const adminPassword = process.env.ADMIN_PASSWORD;
-  expect(adminEmail, 'Set ADMIN_EMAIL in the ignored .env file').toBeTruthy();
-  expect(adminPassword, 'Set ADMIN_PASSWORD in the ignored .env file').toBeTruthy();
+  const adminEmail = process.env.E2E_ADMIN_EMAIL ?? process.env.ADMIN_EMAIL;
+  const adminPassword = process.env.E2E_ADMIN_PASSWORD ?? process.env.ADMIN_PASSWORD;
+  expect(adminEmail, 'Set E2E_ADMIN_EMAIL (or ADMIN_EMAIL) in the isolated E2E env').toBeTruthy();
+  expect(
+    adminPassword,
+    'Set E2E_ADMIN_PASSWORD (or ADMIN_PASSWORD) in the isolated E2E env',
+  ).toBeTruthy();
   const adminContext = await browser.newContext();
   const admin = await adminContext.newPage();
-  await admin.goto('http://localhost:3001/login');
+  await admin.goto(`${ADMIN_URL}/login`);
   await admin.getByLabel('Email or phone').fill(adminEmail!);
   await admin.getByLabel('Password').fill(adminPassword!);
   await admin.getByRole('button', { name: 'Sign in' }).click();
@@ -96,14 +102,21 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   ).toBe(true);
   expect(await admin.evaluate(() => sessionStorage.getItem('pk-admin-token'))).toBeNull();
 
-  await admin.goto('http://localhost:3001/settings');
-  await expect(admin.getByRole('heading', { name: 'Delivery and pickup' })).toBeVisible();
+  await admin.goto(`${ADMIN_URL}/settings`);
+  await expect(
+    admin.getByRole('heading', { name: 'Delivery and pickup', exact: true }),
+  ).toBeVisible();
+  await expect(
+    admin.getByRole('heading', { name: 'Store profile & business identity' }),
+  ).toBeVisible();
   await expect(admin.getByRole('button', { name: 'Save store settings' })).toBeVisible();
-  await admin.goto('http://localhost:3001/products');
+  await admin.goto(`${ADMIN_URL}/products`);
   await admin.getByLabel('Category name').fill(`Browser ${runId}`);
   await admin.getByLabel('URL slug').fill(categorySlug);
   await admin.getByRole('button', { name: 'Create category' }).click();
-  await expect(admin.getByText(`Browser ${runId}`, { exact: true }).last()).toBeVisible();
+  await expect(
+    admin.locator('.admin-product strong', { hasText: `Browser ${runId}` }).first(),
+  ).toBeVisible();
   const categoryRow = admin.locator('.admin-product').filter({ hasText: `Browser ${runId}` });
   await categoryRow.getByRole('button', { name: 'Deactivate' }).click();
   await expect(categoryRow).toContainText('Inactive');
@@ -123,14 +136,14 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await admin.getByRole('button', { name: 'Create product' }).click();
   await expect(admin.getByText(productName, { exact: true }).first()).toBeVisible();
 
-  await admin.goto('http://localhost:3001/inventory');
+  await admin.goto(`${ADMIN_URL}/inventory`);
   const inventoryCard = admin.locator('.admin-product').filter({ hasText: productName });
   await inventoryCard.getByLabel('Stock change').fill('4');
   await inventoryCard.getByLabel('Adjustment reason').fill('E2E verification');
   await inventoryCard.getByRole('button', { name: 'Adjust' }).click();
   await expect(admin.getByRole('status')).toContainText('stock adjustment saved');
 
-  await admin.goto('http://localhost:3001/purchases');
+  await admin.goto(`${ADMIN_URL}/purchases`);
   await admin.getByLabel('Supplier name').fill(supplierName);
   await admin.getByRole('button', { name: 'Save supplier' }).click();
   await expect(admin.getByRole('status')).toContainText('Supplier saved');
@@ -170,14 +183,14 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
     ),
   ).toBe(true);
   expect(await page.evaluate(() => sessionStorage.getItem('pk-customer-token'))).toBeNull();
-  const browserRefresh = await page.evaluate(async () => {
-    const response = await fetch('http://localhost:4000/api/v1/auth/refresh', {
+  const browserRefresh = await page.evaluate(async (apiUrl) => {
+    const response = await fetch(`${apiUrl}/api/v1/auth/refresh`, {
       method: 'POST',
       credentials: 'include',
     });
     const body = await response.json();
     return { status: response.status, hasBearer: 'accessToken' in body };
-  });
+  }, API_URL);
   expect(browserRefresh).toEqual({ status: 200, hasBearer: false });
   await page.goto('/account');
   await page.getByLabel('Name').fill('Browser Account Updated');
@@ -218,7 +231,7 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await page.getByRole('button', { name: 'Submit ticket' }).click();
   await expect(page.getByRole('status')).toContainText('Support ticket submitted');
 
-  await admin.goto('http://localhost:3001/orders');
+  await admin.goto(`${ADMIN_URL}/orders`);
   const card = admin.locator('.order-card').filter({ hasText: productName });
   await expect(card).toBeVisible();
   await changeStatus(admin, 'CONFIRMED');
@@ -226,28 +239,28 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await changeStatus(admin, 'READY_FOR_PICKUP');
   await expect(card).toContainText('PENDING');
 
-  await admin.goto('http://localhost:3001/pos');
+  await admin.goto(`${ADMIN_URL}/pos`);
   const posCard = admin.locator('.admin-product').filter({ hasText: productName });
   await posCard.getByRole('button', { name: '+' }).click();
-  await admin.getByRole('button', { name: 'Record cash sale' }).click();
+  await admin.getByRole('button', { name: /Record (cash )?sale/i }).click();
   await expect(admin.getByRole('status')).toContainText('Sale recorded');
 
-  await admin.goto('http://localhost:3001/coupons');
+  await admin.goto(`${ADMIN_URL}/coupons`);
   await admin.getByLabel('Coupon code').fill(couponCode);
   await admin.getByLabel('Discount value').fill('15');
   await admin.getByRole('button', { name: 'Create coupon' }).click();
   await expect(admin.getByRole('status')).toContainText('Coupon created');
 
-  await admin.goto('http://localhost:3001/crm');
+  await admin.goto(`${ADMIN_URL}/crm`);
   const ticketCard = admin.locator('.admin-product').filter({ hasText: `E2E Ticket ${runId}` });
   await expect(ticketCard).toBeVisible();
   await ticketCard.getByRole('button', { name: 'Resolve' }).click();
   await expect(admin.getByRole('status')).toContainText('Support ticket updated');
 
-  await admin.goto('http://localhost:3001/reports');
+  await admin.goto(`${ADMIN_URL}/reports`);
   await expect(admin.getByRole('heading', { name: 'Store reports' })).toBeVisible();
 
-  await admin.goto('http://localhost:3001/staff');
+  await admin.goto(`${ADMIN_URL}/staff`);
   await expect(admin.getByRole('heading', { name: /Staff, audit/ })).toBeVisible();
   await adminContext.close();
 });

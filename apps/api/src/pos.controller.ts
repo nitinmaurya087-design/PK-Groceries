@@ -47,6 +47,41 @@ const closeShiftSchema = z
 export class PosController {
   constructor(private readonly prisma: PrismaService) {}
 
+  @Get('lookup')
+  async lookupBarcodeOrSku(@Query('code') code?: string) {
+    const trimmed = code?.trim() ?? '';
+    if (!trimmed) throw new BadRequestException('Barcode or SKU code is required.');
+    const variant = await this.prisma.productVariant.findFirst({
+      where: { sku: { equals: trimmed, mode: 'insensitive' }, isActive: true },
+      include: { product: { select: { id: true, name: true, isActive: true, isDemo: true } } },
+    });
+    if (variant && variant.product.isActive && !variant.product.isDemo) {
+      return {
+        kind: 'variant' as const,
+        productId: variant.productId,
+        variantId: variant.id,
+        name: `${variant.product.name} (${variant.name})`,
+        sku: variant.sku,
+        pricePaise: variant.pricePaise,
+        stockQty: variant.stockQty,
+      };
+    }
+    const product = await this.prisma.product.findFirst({
+      where: { sku: { equals: trimmed, mode: 'insensitive' }, isActive: true, isDemo: false },
+      select: { id: true, name: true, sku: true, pricePaise: true, stockQty: true },
+    });
+    if (!product) throw new NotFoundException('No active product found for that barcode or SKU.');
+    return {
+      kind: 'product' as const,
+      productId: product.id,
+      variantId: null,
+      name: product.name,
+      sku: product.sku,
+      pricePaise: product.pricePaise,
+      stockQty: product.stockQty,
+    };
+  }
+
   @Get('products')
   async searchProducts(@Query('q') q?: string) {
     const query = q?.trim() ?? '';
@@ -73,6 +108,11 @@ export class PosController {
         pricePaise: true,
         stockQty: true,
         unitLabel: true,
+        variants: {
+          where: { isActive: true },
+          orderBy: { sortOrder: 'asc' },
+          select: { id: true, name: true, sku: true, pricePaise: true, stockQty: true },
+        },
       },
     });
   }
@@ -195,18 +235,28 @@ export class PosController {
     const idempotencyKey = requireIdempotencyKey(headerKey);
     const parsed = posSaleSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
-    const quantities = new Map<string, number>();
+    const requestedLines = new Map<
+      string,
+      { productId: string; variantId: string | null; quantity: number }
+    >();
     for (const item of parsed.data.items) {
-      const quantity = (quantities.get(item.productId) ?? 0) + item.quantity;
+      const variantId = item.variantId ?? null;
+      const key = `${item.productId}::${variantId ?? ''}`;
+      const existing = requestedLines.get(key);
+      const quantity = (existing?.quantity ?? 0) + item.quantity;
       if (quantity > 99)
         throw new BadRequestException('Each product quantity is limited to 99 per sale.');
-      quantities.set(item.productId, quantity);
+      requestedLines.set(key, { productId: item.productId, variantId, quantity });
     }
     const paymentMethod = parsed.data.paymentMethod ?? 'CASH_AT_POS';
     const canonicalInput = {
-      items: [...quantities.entries()]
-        .sort(([left], [right]) => left.localeCompare(right))
-        .map(([productId, quantity]) => ({ productId, quantity })),
+      items: [...requestedLines.values()]
+        .sort((left, right) =>
+          `${left.productId}:${left.variantId ?? ''}`.localeCompare(
+            `${right.productId}:${right.variantId ?? ''}`,
+          ),
+        )
+        .map(({ productId, variantId, quantity }) => ({ productId, variantId, quantity })),
       paymentMethod,
       notes: parsed.data.notes ?? null,
     };
@@ -223,32 +273,60 @@ export class PosController {
     try {
       return await this.prisma.$transaction(
         async (tx) => {
+          const productIds = [...new Set([...requestedLines.values()].map((l) => l.productId))];
           const products = await tx.product.findMany({
-            where: { id: { in: [...quantities.keys()] }, isActive: true, isDemo: false },
+            where: { id: { in: productIds }, isActive: true, isDemo: false },
+            include: { variants: { where: { isActive: true } } },
           });
-          if (products.length !== quantities.size)
+          if (products.length !== productIds.length)
             throw new BadRequestException(
               'A product is unavailable or is still marked as demo data.',
             );
-          const lines = products.map((product) => ({
-            product,
-            quantity: quantities.get(product.id) ?? 0,
-          }));
+          const productMap = new Map(products.map((p) => [p.id, p]));
+          const lines = [...requestedLines.values()].map((entry) => {
+            const product = productMap.get(entry.productId)!;
+            const variant = entry.variantId
+              ? (product.variants.find((v) => v.id === entry.variantId) ?? null)
+              : null;
+            if (entry.variantId && !variant) {
+              throw new BadRequestException(`Selected variant for ${product.name} is unavailable.`);
+            }
+            return { product, variant, quantity: entry.quantity };
+          });
           for (const line of lines) {
-            const updated = await tx.product.updateMany({
-              where: {
-                id: line.product.id,
-                isActive: true,
-                isDemo: false,
-                stockQty: { gte: line.quantity },
-              },
-              data: { stockQty: { decrement: line.quantity } },
-            });
-            if (updated.count !== 1)
-              throw new BadRequestException(`${line.product.name} does not have enough stock.`);
+            if (line.variant) {
+              const updated = await tx.productVariant.updateMany({
+                where: {
+                  id: line.variant.id,
+                  productId: line.product.id,
+                  isActive: true,
+                  stockQty: { gte: line.quantity },
+                },
+                data: { stockQty: { decrement: line.quantity } },
+              });
+              if (updated.count !== 1)
+                throw new BadRequestException(
+                  `${line.product.name} (${line.variant.name}) does not have enough stock.`,
+                );
+            } else {
+              const updated = await tx.product.updateMany({
+                where: {
+                  id: line.product.id,
+                  isActive: true,
+                  isDemo: false,
+                  stockQty: { gte: line.quantity },
+                },
+                data: { stockQty: { decrement: line.quantity } },
+              });
+              if (updated.count !== 1)
+                throw new BadRequestException(`${line.product.name} does not have enough stock.`);
+            }
           }
           const subtotalPaise = calculateSubtotalPaise(
-            lines.map(({ product, quantity }) => ({ pricePaise: product.pricePaise, quantity })),
+            lines.map(({ product, variant, quantity }) => ({
+              pricePaise: variant?.pricePaise ?? product.pricePaise,
+              quantity,
+            })),
           );
           const orderNumber = `POS-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 8).toUpperCase()}`;
           const order = await tx.order.create({
@@ -268,20 +346,25 @@ export class PosController {
               idempotencyHash,
               ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
               items: {
-                create: lines.map(({ product, quantity }) => ({
-                  productId: product.id,
-                  productName: product.name,
-                  sku: product.sku,
-                  unitPricePaise: product.pricePaise,
-                  quantity,
-                  lineTotalPaise: product.pricePaise * quantity,
-                })),
+                create: lines.map(({ product, variant, quantity }) => {
+                  const unitPricePaise = variant?.pricePaise ?? product.pricePaise;
+                  return {
+                    productId: product.id,
+                    variantId: variant?.id ?? null,
+                    productName: product.name,
+                    variantName: variant?.name ?? null,
+                    sku: variant?.sku ?? product.sku,
+                    unitPricePaise,
+                    quantity,
+                    lineTotalPaise: unitPricePaise * quantity,
+                  };
+                }),
               },
               events: {
                 create: {
                   status: 'DELIVERED',
                   actorId: staff.sub,
-                  note: 'Cash sale recorded at physical store POS.',
+                  note: 'Sale recorded at physical store POS.',
                 },
               },
             },
@@ -291,6 +374,7 @@ export class PosController {
             await tx.stockMovement.create({
               data: {
                 productId: line.product.id,
+                variantId: line.variant?.id ?? null,
                 quantity: -line.quantity,
                 reason: `POS_SALE:${staff.sub}`,
                 referenceId: orderNumber,

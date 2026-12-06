@@ -1,0 +1,25 @@
+# Security Audit (`apps/api`, `apps/web`, `apps/admin`, `apps/mobile`)
+
+**Inspected files:** `apps/api/src/main.ts`, `apps/api/src/security-config.ts`, `apps/api/src/auth/**`, `apps/api/src/auth.controller.ts`, `apps/api/src/api-exception.filter.ts`, `apps/api/src/payments.controller.ts`, `pnpm-workspace.yaml`, `.env.example`, `.env` (key names only).
+
+## 1. Control-by-Control Verification
+
+| Security Control                       | Status                 | Evidence & Findings                                                                                                                                                                                                                                    |
+| -------------------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Password hashing                       | **COMPLETE**           | `bcryptjs` hashing (`auth.controller.ts`, `admin.controller.ts`); `passwordHash` excluded from API responses.                                                                                                                                          |
+| Authentication & session lifecycle     | **COMPLETE**           | 10-minute JWT access tokens bound to `AuthSession.id`; 30-day refresh tokens stored only as SHA-256 hashes; rotation on use; replay revokes entire session family; `AuthGuard` re-checks `isActive`, `role`, and session revocation on every request.  |
+| Authorization (RBAC)                   | **COMPLETE**           | `RolesGuard` enforces `ADMIN`/`STAFF` on operational routes and `ADMIN`-only on staff management and store settings `PATCH`.                                                                                                                           |
+| Production edge config                 | **COMPLETE**           | `security-config.ts` fails startup in production if `JWT_SECRET` < 32 chars, `DATABASE_URL` is non-Postgres, `CORS_ORIGINS` has wildcards/non-HTTPS/loopback, `TRUSTED_HOSTS` or `TRUSTED_PROXY_CIDRS` are invalid/missing.                            |
+| Cookie & CSRF protection               | **COMPLETE**           | `HttpOnly`, `SameSite=Lax`, `Secure` in production, scoped paths (`/api` and `/api/v1/auth`). Cookie-authenticated writes & `/refresh` require exact `Origin` match against `CORS_ORIGINS`.                                                            |
+| Rate limiting & headers                | **COMPLETE**           | Global `ThrottlerGuard` (`100` req / `60s`), `helmet()`, `requestId` normalized error responses (`api-exception.filter.ts`) without stack traces. **Note:** Rate limiting is in-memory/process-local (not Redis-backed across multiple API instances). |
+| Input validation & SQL injection       | **COMPLETE**           | Strict Zod schemas with `.strict()` / `ValidationPipe`; Prisma parameterized queries throughout.                                                                                                                                                       |
+| Payment webhook security               | **COMPLETE**           | `PaymentsController` verifies `X-Razorpay-Signature` with `timingSafeEqual` HMAC-SHA256 and enforces idempotency; returns `503` if webhook secret is missing.                                                                                          |
+| File upload surface                    | **COMPLETE**           | Zero `FileInterceptor`/`FilesInterceptor`/`multer` upload routes are exposed in `apps/api/src/`. `multer` was upgraded to `2.5.0` via `pnpm-workspace.yaml` override.                                                                                  |
+| Dependency audit (`pnpm audit --prod`) | **PARTIALLY COMPLETE** | `multer` advisories resolved (`2.5.0`); remaining transitive advisories exist in `next`/`expo` build/CLI dependency trees (`postcss`, `tar`, etc.).                                                                                                    |
+| Secrets handling                       | **COMPLETE**           | No secrets committed in Git or `.env.example`; prior bundle scan found no `JWT_SECRET`/`DATABASE_URL`/`ADMIN_PASSWORD` in frontend static outputs.                                                                                                     |
+
+## 2. Security Risks & Recommendations
+
+- **Process-local rate limiting:** Sufficient for single-instance deployment; if horizontally scaled behind a load balancer, replace in-memory `ThrottlerGuard` storage with Redis.
+- **Account recovery / contact verification:** Email/SMS OTP verification and password reset flows are `NOT IMPLEMENTED`.
+- **Audit logging gaps:** Product/category/settings mutations should also write `AuditLog` rows (currently only staff CRUD and product import do).

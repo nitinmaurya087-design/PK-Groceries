@@ -1,7 +1,22 @@
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { apiRequest, getToken } from '../../lib/api';
+type Variant = {
+  id: string;
+  name: string;
+  sku: string;
+  pricePaise: number;
+  stockQty: number;
+};
 type Product = {
   id: string;
   name: string;
@@ -13,18 +28,30 @@ type Product = {
   isDemo: boolean;
   sku: string;
   category: { name: string };
+  variants?: Variant[];
 };
 export default function ProductDetail() {
   const { slug } = useLocalSearchParams<{ slug: string }>();
   const router = useRouter();
   const [product, setProduct] = useState<Product | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string>('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   useEffect(() => {
     apiRequest<Product>(`/v1/products/${encodeURIComponent(slug)}`)
-      .then(setProduct)
+      .then((p) => {
+        setProduct(p);
+        if (p.variants?.[0]) setSelectedVariantId(p.variants[0].id);
+        void getToken().then((t) => {
+          if (t)
+            apiRequest(`/v1/products/${p.id}/view`, { method: 'POST' }, true).catch(() => null);
+        });
+      })
       .catch((e) => setMessage(e instanceof Error ? e.message : 'Product could not load.'));
   }, [slug]);
+  const activeVariant = product?.variants?.find((v) => v.id === selectedVariantId) ?? null;
+  const effectiveStock = activeVariant ? activeVariant.stockQty : (product?.stockQty ?? 0);
+  const effectivePrice = activeVariant ? activeVariant.pricePaise : (product?.pricePaise ?? 0);
   async function add() {
     if (!product) return;
     if (!(await getToken())) {
@@ -36,7 +63,14 @@ export default function ProductDetail() {
     try {
       await apiRequest(
         '/v1/cart/items',
-        { method: 'POST', body: JSON.stringify({ productId: product.id, quantity: 1 }) },
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            productId: product.id,
+            ...(activeVariant ? { variantId: activeVariant.id } : {}),
+            quantity: 1,
+          }),
+        },
         true,
       );
       setMessage('Added to your cart.');
@@ -85,9 +119,42 @@ export default function ProductDetail() {
     <ScrollView style={s.page} contentContainerStyle={s.content}>
       <Text style={s.kicker}>{product.category.name}</Text>
       <Text style={s.title}>{product.name}</Text>
+      <Pressable
+        onPress={() =>
+          void Share.share({
+            message: `${product.name} — ₹${(effectivePrice / 100).toFixed(2)} at PK Groceries (pkgroceries://products/${product.slug})`,
+          })
+        }
+        style={{ marginTop: 6 }}
+      >
+        <Text style={{ color: '#18683c', fontWeight: '600' }}>Share product link</Text>
+      </Pressable>
       <Text style={s.price}>
-        ₹{(product.pricePaise / 100).toFixed(2)} · {product.unitLabel}
+        ₹{(effectivePrice / 100).toFixed(2)} ·{' '}
+        {activeVariant ? activeVariant.name : product.unitLabel}
       </Text>
+      {product.variants && product.variants.length > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
+          {product.variants.map((v) => (
+            <Pressable
+              key={v.id}
+              onPress={() => setSelectedVariantId(v.id)}
+              style={{
+                paddingVertical: 6,
+                paddingHorizontal: 12,
+                borderRadius: 8,
+                borderWidth: v.id === selectedVariantId ? 2 : 1,
+                borderColor: v.id === selectedVariantId ? '#18683c' : '#cbd5cb',
+                backgroundColor: v.id === selectedVariantId ? '#edf7f0' : '#fff',
+              }}
+            >
+              <Text style={{ fontWeight: '600', color: '#15271d' }}>
+                {v.name} · ₹{(v.pricePaise / 100).toFixed(2)}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       {product.isDemo && (
         <Text style={s.demo}>
           DEMO LISTING · product details and price are not verified for sale.
@@ -97,7 +164,7 @@ export default function ProductDetail() {
         {product.description || 'Product details will be added by the store.'}
       </Text>
       <Text style={s.body}>
-        {product.stockQty > 0 && !product.isDemo
+        {effectiveStock > 0 && !product.isDemo
           ? 'Available'
           : 'Unavailable until verified and in stock'}
       </Text>
@@ -107,16 +174,16 @@ export default function ProductDetail() {
         </Text>
       )}
       <Pressable
-        disabled={busy || product.isDemo || product.stockQty < 1}
+        disabled={busy || product.isDemo || effectiveStock < 1}
         onPress={add}
-        style={[s.button, (product.isDemo || product.stockQty < 1) && s.disabled]}
+        style={[s.button, (product.isDemo || effectiveStock < 1) && s.disabled]}
       >
         <Text style={s.buttonText}>
           {busy
             ? 'Adding…'
             : product.isDemo
               ? 'Demo · unavailable'
-              : product.stockQty < 1
+              : effectiveStock < 1
                 ? 'Unavailable'
                 : 'Add to cart'}
         </Text>

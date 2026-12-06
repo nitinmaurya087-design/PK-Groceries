@@ -123,4 +123,82 @@ export class ReportsController {
       include: { staff: { select: { id: true, name: true, email: true } } },
     });
   }
+
+  @Get('summary')
+  async summary(@Query('format') format?: string, @Res({ passthrough: true }) res?: HeaderSetter) {
+    const now = new Date();
+    const dayStart = new Date(now);
+    dayStart.setHours(0, 0, 0, 0);
+    const weekStart = new Date(now.getTime() - 7 * 86_400_000);
+    const monthStart = new Date(now.getTime() - 30 * 86_400_000);
+    const nearCutoff = new Date(now.getTime() + 30 * 86_400_000);
+
+    const [
+      dailyAgg,
+      weeklyAgg,
+      monthlyAgg,
+      statusGroups,
+      purchaseAgg,
+      activeProducts,
+      nearExpiryCount,
+    ] = await Promise.all([
+      this.prisma.order.aggregate({
+        where: { paymentStatus: 'PAID', createdAt: { gte: dayStart } },
+        _count: { id: true },
+        _sum: { totalPaise: true },
+      }),
+      this.prisma.order.aggregate({
+        where: { paymentStatus: 'PAID', createdAt: { gte: weekStart } },
+        _count: { id: true },
+        _sum: { totalPaise: true },
+      }),
+      this.prisma.order.aggregate({
+        where: { paymentStatus: 'PAID', createdAt: { gte: monthStart } },
+        _count: { id: true },
+        _sum: { totalPaise: true },
+      }),
+      this.prisma.order.groupBy({ by: ['status'], _count: { id: true } }),
+      this.prisma.purchaseOrder.findMany({
+        select: { id: true, lines: { select: { orderedQuantity: true, lastUnitCostPaise: true } } },
+      }),
+      this.prisma.product.findMany({
+        where: { isActive: true, isDemo: false },
+        select: { stockQty: true, lowStockAt: true },
+      }),
+      this.prisma.inventoryBatch.count({
+        where: { remainingQty: { gt: 0 }, expiryDate: { not: null, lte: nearCutoff } },
+      }),
+    ]);
+
+    const lowStockCount = activeProducts.filter((p) => p.stockQty <= p.lowStockAt).length;
+    const summary = {
+      daily: { orders: dailyAgg._count.id, salesPaise: dailyAgg._sum.totalPaise ?? 0 },
+      weekly: { orders: weeklyAgg._count.id, salesPaise: weeklyAgg._sum.totalPaise ?? 0 },
+      monthly: { orders: monthlyAgg._count.id, salesPaise: monthlyAgg._sum.totalPaise ?? 0 },
+      orderStatuses: Object.fromEntries(statusGroups.map((g) => [g.status, g._count.id])),
+      purchases: {
+        orderCount: purchaseAgg.length,
+        totalPaise: purchaseAgg.reduce(
+          (sum, po) =>
+            sum + po.lines.reduce((s, l) => s + l.orderedQuantity * (l.lastUnitCostPaise ?? 0), 0),
+          0,
+        ),
+      },
+      lowStockCount,
+      nearExpiryCount,
+    };
+    if (format === 'csv' && res) {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', 'attachment; filename="store-summary.csv"');
+      return toCsv(
+        ['Period', 'Orders', 'Sales (Paise)'],
+        [
+          ['Daily', summary.daily.orders, summary.daily.salesPaise],
+          ['Weekly (7d)', summary.weekly.orders, summary.weekly.salesPaise],
+          ['Monthly (30d)', summary.monthly.orders, summary.monthly.salesPaise],
+        ],
+      );
+    }
+    return summary;
+  }
 }

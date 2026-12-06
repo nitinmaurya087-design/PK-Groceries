@@ -1,3 +1,3 @@
-name,sku,categorySlug,brand,pricePaise,stockQty,unitLabel,imageUrl,isActive,lowStockAt
-DEMO Sample Basmati Rice 5kg,DEMO-RICE-5KG,staples-rice,DEMO Brand,45000,0,5 kg,,false,5
-DEMO Sample Mustard Oil 1L,DEMO-OIL-1L,cooking-oil,DEMO Brand,16500,0,1 L,,false,5
+name,sku,categorySlug,brand,description,pricePaise,stockQty,unitLabel,imageUrl,isActive,lowStockAt,isDemo
+DEMO Sample Basmati Rice 5kg,DEMO-RICE-5KG,staples-rice,DEMO Brand,Replace with real store product description,45000,0,5 kg,,false,5,true
+DEMO Sample Mustard Oil 1L,DEMO-OIL-1L,cooking-oil,DEMO Brand,Replace with real store product description,16500,0,1 L,,false,5,true

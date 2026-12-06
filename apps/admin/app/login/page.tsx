@@ -1,10 +1,13 @@
 'use client';
 import { FormEvent, useState } from 'react';
 import { loginSchema } from '@pk-groceries/shared';
+
 const api = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000';
+
 export default function Login() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setMessage('');
@@ -43,11 +46,16 @@ export default function Login() {
       setBusy(false);
     }
   }
+
   return (
     <main className="login">
       <form className="loginbox" onSubmit={submit}>
-        <div className="brand">
-          <span className="mark">PK</span> PK Groceries
+        <div className="brand" style={{ borderBottom: 0, padding: 0, marginBottom: 20 }}>
+          <span className="mark">PK</span>
+          <div className="brand-text">
+            <span className="brand-name">PK Groceries</span>
+            <span className="brand-sub">Operations Console</span>
+          </div>
         </div>
         <h1>Store sign in</h1>
         <p className="hint">

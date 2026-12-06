@@ -1,5 +1,5 @@
-import { PrismaClient, ProductUnit, UserRole } from '@prisma/client';
-import { hash } from 'bcryptjs';
+import { PrismaClient, ProductUnit } from '@prisma/client';
+import { bootstrapAdminUser } from '../src/admin-bootstrap';
 
 const prisma = new PrismaClient();
 const categoryNames = [
@@ -84,31 +84,19 @@ const demoProducts: Array<{
 }));
 
 async function main() {
-  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
-  const adminPhone = process.env.ADMIN_PHONE?.trim();
-  const adminPassword = process.env.ADMIN_PASSWORD;
-  if (adminEmail || adminPhone || adminPassword) {
-    if (!adminEmail || !adminPhone || !adminPassword || adminPassword.length < 12)
-      throw new Error(
-        'Set ADMIN_EMAIL, ADMIN_PHONE, and ADMIN_PASSWORD (at least 12 characters) together to bootstrap an admin account.',
-      );
-    await prisma.user.upsert({
-      where: { email: adminEmail },
-      update: {
-        phone: adminPhone,
-        name: 'PK Groceries Admin',
-        role: UserRole.ADMIN,
-        isActive: true,
-      },
-      create: {
-        name: 'PK Groceries Admin',
-        email: adminEmail,
-        phone: adminPhone,
-        role: UserRole.ADMIN,
-        passwordHash: await hash(adminPassword, 12),
-      },
-    });
-    console.log(`Bootstrapped admin account ${adminEmail}.`);
+  const adminResult = await bootstrapAdminUser(prisma, process.env);
+  if (adminResult.status === 'created') {
+    console.log(`Bootstrapped new admin account ${adminResult.email}.`);
+  } else if (adminResult.status === 'preserved') {
+    console.log(`Preserved existing admin account ${adminResult.email} (password unchanged).`);
+  } else if (adminResult.status === 'skipped_existing_admin') {
+    console.log(
+      `Skipped admin bootstrap: ${adminResult.activeAdminCount} active admin account(s) already exist.`,
+    );
+  } else {
+    console.log(
+      'No ADMIN_* bootstrap variables set and no active admin exists. Set ADMIN_EMAIL, ADMIN_PHONE, and ADMIN_PASSWORD to bootstrap an admin.',
+    );
   }
   for (const [sortOrder, name] of categoryNames.entries()) {
     await prisma.category.upsert({

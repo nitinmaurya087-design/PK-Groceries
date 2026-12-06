@@ -171,6 +171,43 @@ export default function CustomerSupportPage() {
               ))
             )}
           </section>
+          <section className="panel" style={{ marginTop: 18 }}>
+            <h2>Help Center &amp; FAQs</h2>
+            <p className="hint">
+              Direct store support: <a href="tel:+918317010462">+91 8317010462</a> ·{' '}
+              <a href="mailto:nitinmaurya087@gmail.com">nitinmaurya087@gmail.com</a> ·{' '}
+              <Link href="/policies">Store policies</Link>
+            </p>
+            <dl style={{ display: 'grid', gap: 10, marginTop: 12 }}>
+              <div>
+                <dt>
+                  <strong>How do I reorder previous groceries?</strong>
+                </dt>
+                <dd>
+                  Open <Link href="/orders">Orders</Link> or <Link href="/lists">Saved Lists</Link>{' '}
+                  to add available items to your cart with live price and stock checks.
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  <strong>When can I cancel an order?</strong>
+                </dt>
+                <dd>
+                  Orders can be cancelled before dispatch from your order detail page; eligible
+                  refunds are tracked on the same order record.
+                </dd>
+              </div>
+              <div>
+                <dt>
+                  <strong>How do I download my invoice?</strong>
+                </dt>
+                <dd>
+                  Open any order in <Link href="/orders">Orders</Link> and click Download Invoice
+                  (NON-GST).
+                </dd>
+              </div>
+            </dl>
+          </section>
         </>
       )}
     </main>

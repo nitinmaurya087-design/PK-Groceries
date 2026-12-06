@@ -1,0 +1,59 @@
+services:
+  - type: web
+    name: pk-groceries-api-staging
+    runtime: node
+    plan: free
+    buildCommand: >-
+      corepack enable &&
+      pnpm install --frozen-lockfile &&
+      pnpm --filter @pk-groceries/database exec prisma generate &&
+      pnpm --filter @pk-groceries/database build &&
+      pnpm --filter @pk-groceries/shared build &&
+      pnpm --filter @pk-groceries/api build
+    startCommand: >-
+      pnpm --filter @pk-groceries/database exec prisma migrate deploy &&
+      node apps/api/dist/main.js
+    healthCheckPath: /api/health/ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: API_PORT
+        value: 4000
+      - key: BUSINESS_LEGAL_NAME
+        value: PK Groceries
+      - key: BUSINESS_ADDRESS
+        value: Musafirkhana, Amethi, Uttar Pradesh, India
+      - key: BUSINESS_GST_REGISTERED
+        value: 'false'
+      - key: STORAGE_PROVIDER
+        value: local
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        generateValue: true
+      - key: API_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: TRUSTED_HOSTS
+        sync: false
+      - key: SESSION_COOKIE_SAME_SITE
+        value: none
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: UPI_QR_IMAGE_URL
+        sync: false
+      - key: SMTP_WEBHOOK_URL
+        sync: false
+      - key: SMTP_FROM
+        sync: false
+      - key: WHATSAPP_CLOUD_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: EXPO_ACCESS_TOKEN
+        sync: false

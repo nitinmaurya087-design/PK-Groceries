@@ -24,6 +24,7 @@ type Cart = {
 type Config = {
   deliveryEnabled: boolean;
   upiEnabled: boolean;
+  razorpayEnabled?: boolean;
   deliveryChargePaise: number | null;
   payAtStoreEnabled: boolean;
   pickupEnabled: boolean;
@@ -33,14 +34,31 @@ type Config = {
   serviceablePincodes: string[];
   upiQrImageUrl: string | null;
 };
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => { open(): void };
+  }
+}
+
+function loadRazorpayScript(): Promise<boolean> {
+  if (typeof window !== 'undefined' && window.Razorpay) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
 export function CheckoutForm() {
   const router = useRouter();
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [cart, setCart] = useState<Cart | null>(null);
   const [config, setConfig] = useState<Config | null>(null);
-  const [method, setMethod] = useState<'PAY_AT_STORE' | 'CASH_ON_DELIVERY' | 'UPI_MANUAL'>(
-    'PAY_AT_STORE',
-  );
+  const [method, setMethod] = useState<
+    'PAY_AT_STORE' | 'CASH_ON_DELIVERY' | 'UPI_MANUAL' | 'RAZORPAY'
+  >('PAY_AT_STORE');
   const [addressId, setAddressId] = useState('');
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<{
@@ -140,7 +158,7 @@ export function CheckoutForm() {
         },
         window.localStorage,
       );
-      const order = await apiRequest<{ id: string }>(
+      const order = await apiRequest<{ id: string; orderNumber: string }>(
         '/v1/orders',
         {
           method: 'POST',
@@ -150,6 +168,71 @@ export function CheckoutForm() {
         true,
       );
       clearPendingCheckoutKey(window.localStorage);
+      if (method === 'RAZORPAY') {
+        const loaded = await loadRazorpayScript();
+        if (!loaded || !window.Razorpay) {
+          setMessage(
+            'Order created, but Razorpay checkout script failed to load. Retry from your order page.',
+          );
+          router.push(`/orders/${order.id}`);
+          return;
+        }
+        const rzpOrder = await apiRequest<{
+          keyId: string;
+          razorpayOrderId: string;
+          amountPaise: number;
+        }>(
+          '/v1/payments/razorpay/create-order',
+          { method: 'POST', body: JSON.stringify({ orderId: order.id }) },
+          true,
+        );
+        const rzp = new window.Razorpay({
+          key: rzpOrder.keyId,
+          amount: rzpOrder.amountPaise,
+          currency: 'INR',
+          name: 'PK Groceries',
+          description: `Order ${order.orderNumber}`,
+          order_id: rzpOrder.razorpayOrderId,
+          handler: async (resp: {
+            razorpay_order_id: string;
+            razorpay_payment_id: string;
+            razorpay_signature: string;
+          }) => {
+            try {
+              await apiRequest(
+                '/v1/payments/razorpay/verify',
+                {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    orderId: order.id,
+                    razorpayOrderId: resp.razorpay_order_id,
+                    razorpayPaymentId: resp.razorpay_payment_id,
+                    razorpaySignature: resp.razorpay_signature,
+                  }),
+                },
+                true,
+              );
+              router.push(`/orders/${order.id}`);
+            } catch (verifyErr) {
+              setMessage(
+                verifyErr instanceof Error
+                  ? verifyErr.message
+                  : 'Payment verification failed. Check your order status.',
+              );
+            }
+          },
+          modal: {
+            ondismiss: () => {
+              setMessage(
+                'Payment cancelled. Your order is saved as pending; you can retry payment.',
+              );
+              router.push(`/orders/${order.id}`);
+            },
+          },
+        });
+        rzp.open();
+        return;
+      }
       router.push(`/orders/${order.id}`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Order could not be placed.');
@@ -220,6 +303,21 @@ export function CheckoutForm() {
             onChange={() => setMethod('UPI_MANUAL')}
           />{' '}
           &nbsp;Manual UPI {!config?.upiEnabled && '(not configured)'}
+        </label>
+        <label
+          style={{
+            display: 'block',
+            padding: '12px 0',
+            opacity: config?.razorpayEnabled ? 1 : 0.5,
+          }}
+        >
+          <input
+            type="radio"
+            disabled={!config?.razorpayEnabled || !config?.deliveryEnabled}
+            checked={method === 'RAZORPAY'}
+            onChange={() => setMethod('RAZORPAY')}
+          />{' '}
+          &nbsp;Online Payment (Razorpay) {!config?.razorpayEnabled && '(gateway not configured)'}
         </label>
         {method !== 'PAY_AT_STORE' && (
           <>

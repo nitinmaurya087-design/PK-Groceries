@@ -5,7 +5,7 @@
     "moduleResolution": "Bundler",
     "jsx": "react-native",
     "noEmit": true,
-    "types": ["expo-router/types", "node"]
+    "types": ["node"]
   },
   "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"]
 }

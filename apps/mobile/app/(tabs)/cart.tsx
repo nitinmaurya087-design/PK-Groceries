@@ -7,6 +7,8 @@ type Cart = {
     id: string;
     quantity: number;
     productId: string;
+    variantId?: string | null;
+    variant?: { id: string; name: string; pricePaise: number; stockQty: number } | null;
     product: { name: string; pricePaise: number; stockQty: number; isDemo: boolean };
   }>;
 };
@@ -27,28 +29,34 @@ export default function CartScreen() {
         .catch((e) => setError(e instanceof Error ? e.message : 'Cart could not load.'));
     });
   }, []);
-  async function remove(productId: string) {
+  async function remove(itemId: string, productId: string, variantId?: string | null) {
     setBusy(true);
     try {
       await apiRequest(
         '/v1/cart/items',
-        { method: 'DELETE', body: JSON.stringify({ productId }) },
+        {
+          method: 'DELETE',
+          body: JSON.stringify({ productId, ...(variantId ? { variantId } : {}) }),
+        },
         true,
       );
-      setCart((c) => (c ? { ...c, items: c.items.filter((i) => i.productId !== productId) } : c));
+      setCart((c) => (c ? { ...c, items: c.items.filter((i) => i.id !== itemId) } : c));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Item could not be removed.');
     } finally {
       setBusy(false);
     }
   }
-  async function changeQuantity(productId: string, quantity: number) {
+  async function changeQuantity(productId: string, quantity: number, variantId?: string | null) {
     setBusy(true);
     setError('');
     try {
       await apiRequest(
         '/v1/cart/items',
-        { method: 'PATCH', body: JSON.stringify({ productId, quantity }) },
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ productId, quantity, ...(variantId ? { variantId } : {}) }),
+        },
         true,
       );
       const next = await apiRequest<Cart>('/v1/cart', {}, true);
@@ -81,7 +89,10 @@ export default function CartScreen() {
         <ActivityIndicator color="#18683c" />
       </View>
     );
-  const total = cart.items.reduce((sum, item) => sum + item.product.pricePaise * item.quantity, 0);
+  const total = cart.items.reduce(
+    (sum, item) => sum + (item.variant?.pricePaise ?? item.product.pricePaise) * item.quantity,
+    0,
+  );
   return (
     <ScrollView style={s.page} contentContainerStyle={s.content}>
       <Text style={s.title}>Your cart</Text>
@@ -89,39 +100,49 @@ export default function CartScreen() {
         <Text style={s.body}>Your cart is empty. Browse the catalogue to add essentials.</Text>
       ) : (
         <>
-          {cart.items.map((item) => (
-            <View style={s.item} key={item.id}>
-              <Text style={s.name}>
-                {item.product.name} × {item.quantity}
-              </Text>
-              <Text style={s.body}>
-                ₹{((item.product.pricePaise * item.quantity) / 100).toFixed(2)}
-              </Text>
-              {item.product.isDemo && (
-                <Text style={s.error}>Demo listing · remove before checkout</Text>
-              )}
-              <Pressable disabled={busy} onPress={() => remove(item.productId)}>
-                <Text style={s.link}>Remove</Text>
-              </Pressable>
-              <View style={s.stepper}>
+          {cart.items.map((item) => {
+            const unitPaise = item.variant?.pricePaise ?? item.product.pricePaise;
+            const maxStock = item.variant?.stockQty ?? item.product.stockQty;
+            return (
+              <View style={s.item} key={item.id}>
+                <Text style={s.name}>
+                  {item.product.name}
+                  {item.variant ? ` (${item.variant.name})` : ''} × {item.quantity}
+                </Text>
+                <Text style={s.body}>₹{((unitPaise * item.quantity) / 100).toFixed(2)}</Text>
+                {item.product.isDemo && (
+                  <Text style={s.error}>Demo listing · remove before checkout</Text>
+                )}
                 <Pressable
-                  accessibilityLabel={`Decrease ${item.product.name}`}
                   disabled={busy}
-                  onPress={() => changeQuantity(item.productId, item.quantity - 1)}
+                  onPress={() => remove(item.id, item.productId, item.variantId)}
                 >
-                  <Text style={s.stepperButton}>−</Text>
+                  <Text style={s.link}>Remove</Text>
                 </Pressable>
-                <Text>{item.quantity}</Text>
-                <Pressable
-                  accessibilityLabel={`Increase ${item.product.name}`}
-                  disabled={busy || item.quantity >= item.product.stockQty}
-                  onPress={() => changeQuantity(item.productId, item.quantity + 1)}
-                >
-                  <Text style={s.stepperButton}>+</Text>
-                </Pressable>
+                <View style={s.stepper}>
+                  <Pressable
+                    accessibilityLabel={`Decrease ${item.product.name}`}
+                    disabled={busy}
+                    onPress={() =>
+                      changeQuantity(item.productId, item.quantity - 1, item.variantId)
+                    }
+                  >
+                    <Text style={s.stepperButton}>−</Text>
+                  </Pressable>
+                  <Text>{item.quantity}</Text>
+                  <Pressable
+                    accessibilityLabel={`Increase ${item.product.name}`}
+                    disabled={busy || item.quantity >= maxStock}
+                    onPress={() =>
+                      changeQuantity(item.productId, item.quantity + 1, item.variantId)
+                    }
+                  >
+                    <Text style={s.stepperButton}>+</Text>
+                  </Pressable>
+                </View>
               </View>
-            </View>
-          ))}
+            );
+          })}
           <Text style={s.total}>Estimated subtotal ₹{(total / 100).toFixed(2)}</Text>
           <Text style={s.body}>Server rechecks prices and available stock at checkout.</Text>
           <Pressable
