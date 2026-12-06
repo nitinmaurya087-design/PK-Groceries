@@ -46,6 +46,27 @@ export default function ProductDetail() {
       setBusy(false);
     }
   }
+  async function saveToWishlist() {
+    if (!product) return;
+    if (!(await getToken())) {
+      router.push('/auth/login');
+      return;
+    }
+    setBusy(true);
+    setMessage('');
+    try {
+      await apiRequest(
+        '/v1/wishlist',
+        { method: 'POST', body: JSON.stringify({ productId: product.id }) },
+        true,
+      );
+      setMessage('Saved to wishlist.');
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Could not save to wishlist.');
+    } finally {
+      setBusy(false);
+    }
+  }
   if (message && !product)
     return (
       <View style={s.page}>
@@ -100,6 +121,18 @@ export default function ProductDetail() {
                 : 'Add to cart'}
         </Text>
       </Pressable>
+      {!product.isDemo && (
+        <Pressable
+          disabled={busy}
+          onPress={saveToWishlist}
+          style={[
+            s.button,
+            { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#18683c' },
+          ]}
+        >
+          <Text style={[s.buttonText, { color: '#18683c' }]}>Save to wishlist</Text>
+        </Pressable>
+      )}
     </ScrollView>
   );
 }

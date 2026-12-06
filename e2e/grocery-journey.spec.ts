@@ -7,6 +7,7 @@ const productName = `Browser Test Grocery ${runId}`;
 const categorySlug = `browser-test-${runId}`;
 const sku = `E2E-${runId}`;
 const supplierName = `E2E Supplier ${runId}`;
+const couponCode = `E2E${runId.slice(-6)}`;
 const email = `browser-${runId}@example.invalid`;
 const phone = `+91${String(Date.now()).slice(-10)}`;
 let originalSettings: {
@@ -63,6 +64,7 @@ test.afterAll(async () => {
     await prisma.user.delete({ where: { id: customer.id } });
   }
   await prisma.order.deleteMany({ where: { channel: 'POS', items: { some: { sku } } } });
+  await prisma.coupon.deleteMany({ where: { code: couponCode } });
   const product = await prisma.product.findUnique({ where: { sku } });
   if (product) {
     await prisma.stockMovement.deleteMany({ where: { productId: product.id } });
@@ -195,6 +197,12 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await page.goto(`/search?q=${encodeURIComponent(productName)}`);
   await page.getByRole('link', { name: productName }).click();
   await expect(page.getByRole('heading', { name: productName, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Save to wishlist' }).click();
+  await expect(page.getByRole('status')).toContainText('Saved to your wishlist');
+  await page.goto('/wishlist');
+  await expect(page.getByRole('link', { name: productName })).toBeVisible();
+  await page.goto(`/search?q=${encodeURIComponent(productName)}`);
+  await page.getByRole('link', { name: productName }).click();
   await page.getByRole('button', { name: 'Add to cart' }).click();
   await expect(page.getByRole('status')).toContainText('Added to your cart');
   await page.goto('/cart');
@@ -202,6 +210,13 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await page.getByRole('button', { name: 'Place pickup order' }).click();
   await expect(page).toHaveURL(/\/orders\//);
   await expect(page.getByRole('heading', { name: /Order PK-/ })).toBeVisible();
+
+  await page.goto('/account/support');
+  await expect(page.getByText(/Order PK-.*placed/)).toBeVisible();
+  await page.getByLabel('Subject').fill(`E2E Ticket ${runId}`);
+  await page.getByLabel('Message').fill('Testing support ticket submission');
+  await page.getByRole('button', { name: 'Submit ticket' }).click();
+  await expect(page.getByRole('status')).toContainText('Support ticket submitted');
 
   await admin.goto('http://localhost:3001/orders');
   const card = admin.locator('.order-card').filter({ hasText: productName });
@@ -216,5 +231,23 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await posCard.getByRole('button', { name: '+' }).click();
   await admin.getByRole('button', { name: 'Record cash sale' }).click();
   await expect(admin.getByRole('status')).toContainText('Sale recorded');
+
+  await admin.goto('http://localhost:3001/coupons');
+  await admin.getByLabel('Coupon code').fill(couponCode);
+  await admin.getByLabel('Discount value').fill('15');
+  await admin.getByRole('button', { name: 'Create coupon' }).click();
+  await expect(admin.getByRole('status')).toContainText('Coupon created');
+
+  await admin.goto('http://localhost:3001/crm');
+  const ticketCard = admin.locator('.admin-product').filter({ hasText: `E2E Ticket ${runId}` });
+  await expect(ticketCard).toBeVisible();
+  await ticketCard.getByRole('button', { name: 'Resolve' }).click();
+  await expect(admin.getByRole('status')).toContainText('Support ticket updated');
+
+  await admin.goto('http://localhost:3001/reports');
+  await expect(admin.getByRole('heading', { name: 'Store reports' })).toBeVisible();
+
+  await admin.goto('http://localhost:3001/staff');
+  await expect(admin.getByRole('heading', { name: /Staff, audit/ })).toBeVisible();
   await adminContext.close();
 });

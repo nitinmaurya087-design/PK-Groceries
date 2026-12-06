@@ -1315,4 +1315,55 @@ test('API integration: registration, admin authorization, categories, stock, car
   assert.equal(productReport.response.status, 200);
   const refundReport = await request('/v1/admin/reports/refunds', {}, adminToken);
   assert.equal(refundReport.response.status, 200);
+
+  // Catalogue import & duplicate SKU rejection
+  const importSku = `IMP-${suffix}`;
+  const importRes = await request(
+    '/v1/admin/products/import',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        rows: [
+          {
+            name: `Imported Item ${suffix}`,
+            sku: importSku,
+            categorySlug: `integration-${suffix}`,
+            pricePaise: 2500,
+            stockQty: 3,
+            unitLabel: '1 kg',
+          },
+        ],
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(importRes.response.status, 201, JSON.stringify(importRes.body));
+  assert.equal(importRes.body?.importedCount, 1);
+
+  const duplicateImportRes = await request(
+    '/v1/admin/products/import',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        rows: [
+          {
+            name: `Duplicate Item ${suffix}`,
+            sku: importSku,
+            categorySlug: `integration-${suffix}`,
+            pricePaise: 2500,
+            stockQty: 1,
+            unitLabel: '1 kg',
+          },
+        ],
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(duplicateImportRes.response.status, 409);
+
+  const importedProdId = importRes.body?.products?.[0]?.id;
+  if (importedProdId) {
+    await prisma.stockMovement.deleteMany({ where: { productId: importedProdId } });
+    await prisma.product.deleteMany({ where: { id: importedProdId } });
+  }
 });

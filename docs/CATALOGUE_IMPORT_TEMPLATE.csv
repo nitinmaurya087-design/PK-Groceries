@@ -1,0 +1,3 @@
+name,sku,categorySlug,brand,pricePaise,purchaseCostPaise,stockQty,unitLabel,imageUrl,isActive,lowStockAt,notes
+DEMO Sample Basmati Rice 5kg,DEMO-RICE-5KG,staples-rice,DEMO Brand,45000,0,0,5 kg,,false,5,DEMO ROW - replace with owner-verified data before importing
+DEMO Sample Mustard Oil 1L,DEMO-OIL-1L,cooking-oil,DEMO Brand,16500,0,0,1 L,,false,5,DEMO ROW - replace with owner-verified data before importing

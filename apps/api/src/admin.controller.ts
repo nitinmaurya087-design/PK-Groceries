@@ -28,6 +28,31 @@ const updateStaffSchema = z
   .strict()
   .refine((d) => Object.keys(d).length > 0, 'At least one field is required.');
 
+const importProductRowSchema = z
+  .object({
+    name: z.string().trim().min(2).max(150),
+    sku: z.string().trim().min(2).max(60),
+    categorySlug: z.string().trim().min(1).max(120),
+    brand: z.string().trim().max(80).optional().nullable(),
+    pricePaise: z.number().int().nonnegative(),
+    stockQty: z.number().int().nonnegative().default(0),
+    unitLabel: z.string().trim().min(1).max(30).default('each'),
+    imageUrl: z.string().url().max(500).optional().nullable(),
+    isActive: z.boolean().default(true),
+    lowStockAt: z.number().int().min(0).max(100000).default(5),
+  })
+  .strict();
+
+const importProductsSchema = z
+  .object({
+    rows: z.array(importProductRowSchema).min(1).max(500),
+  })
+  .strict()
+  .refine(
+    (d) => new Set(d.rows.map((r) => r.sku.toLowerCase())).size === d.rows.length,
+    'Duplicate SKUs found inside the import batch.',
+  );
+
 @Controller('v1/admin')
 @UseGuards(AuthGuard, RolesGuard)
 @Roles('ADMIN', 'STAFF')
@@ -102,6 +127,78 @@ export class AdminController {
       if (isUniqueError(error)) throw new ConflictException('This SKU is already in use.');
       throw error;
     }
+  }
+  @Post('products/import')
+  async importProducts(@CurrentUser() actor: AuthUser, @Body() body: unknown) {
+    const parsed = importProductsSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const skus = parsed.data.rows.map((r) => r.sku);
+    const existingProducts = await this.prisma.product.findMany({
+      where: { sku: { in: skus } },
+      select: { sku: true },
+    });
+    if (existingProducts.length > 0) {
+      throw new ConflictException(
+        `Duplicate SKUs already exist: ${existingProducts.map((p) => p.sku).join(', ')}`,
+      );
+    }
+    const categorySlugs = [...new Set(parsed.data.rows.map((r) => r.categorySlug))];
+    const categories = await this.prisma.category.findMany({
+      where: { slug: { in: categorySlugs }, isActive: true },
+      select: { id: true, slug: true },
+    });
+    const categoryMap = new Map(categories.map((c) => [c.slug, c.id]));
+    const missingCategories = categorySlugs.filter((slug) => !categoryMap.has(slug));
+    if (missingCategories.length > 0) {
+      throw new BadRequestException(
+        `Unknown or inactive category slugs: ${missingCategories.join(', ')}`,
+      );
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const created: Array<{ id: string; sku: string; name: string }> = [];
+      for (const row of parsed.data.rows) {
+        const slug = `${row.name
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/(^-|-$)/g, '')}-${row.sku.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+        const product = await tx.product.create({
+          data: {
+            categoryId: categoryMap.get(row.categorySlug)!,
+            name: row.name,
+            sku: row.sku,
+            slug,
+            pricePaise: row.pricePaise,
+            stockQty: row.stockQty,
+            unitLabel: row.unitLabel,
+            isActive: row.isActive,
+            lowStockAt: row.lowStockAt,
+            isDemo: false,
+            ...(row.brand !== undefined ? { brand: row.brand } : {}),
+            ...(row.imageUrl !== undefined ? { imageUrl: row.imageUrl } : {}),
+          },
+          select: { id: true, sku: true, name: true },
+        });
+        if (row.stockQty > 0) {
+          await tx.stockMovement.create({
+            data: {
+              productId: product.id,
+              quantity: row.stockQty,
+              reason: `PRODUCT_IMPORT:${actor.sub}`,
+            },
+          });
+        }
+        created.push(product);
+      }
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.sub,
+          action: 'PRODUCTS_IMPORTED',
+          entityType: 'Product',
+          details: { count: created.length },
+        },
+      });
+      return { importedCount: created.length, products: created };
+    });
   }
   @Get('categories') categories() {
     return this.prisma.category.findMany({

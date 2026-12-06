@@ -12,5 +12,6 @@ if [ -z "$DUMP_FILE" ] || [ ! -f "$DUMP_FILE" ]; then
   exit 1
 fi
 
-pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$TARGET_DATABASE_URL" "$DUMP_FILE"
+CLEAN_TARGET_URL="$(printf '%s' "$TARGET_DATABASE_URL" | sed -E 's/([?&])schema=[^&]*&?/\1/g; s/[?&]$//')"
+pg_restore --clean --if-exists --no-owner --no-privileges --dbname="$CLEAN_TARGET_URL" "$DUMP_FILE"
 echo "Restored backup $DUMP_FILE into target database."

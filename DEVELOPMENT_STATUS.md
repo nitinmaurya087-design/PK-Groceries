@@ -303,3 +303,15 @@ This is the working implementation roadmap. A phase is marked complete only when
 **Verification:** `pnpm format:check`, `pnpm typecheck` (8/8), `pnpm lint` (6/6), `pnpm test` (shared, web, mobile, and API unit + integration tests including `payments.test.ts`), `pnpm build` (API, Web, Admin, and Expo Android JS bundle), and `pnpm test:e2e` (Playwright Chromium) all passed.
 
 **Remaining:** Android emulator/physical device runtime testing, staging k6 execution (200–500 VUs), backup/restore drill against a staging DB, and owner-supplied catalogue, delivery zones, payment gateway, and notification credentials.
+
+## Phase 21 — Final stabilization, backup/restore drill, catalogue import, and launch preparation
+
+- [x] **Backup & restore drill**: discovered and fixed a `pg_dump`/`pg_restore` URI bug in `scripts/backup-db.sh` and `scripts/restore-db.sh` (`?schema=public` rejected by PostgreSQL CLI tools); executed a full backup (`85K` custom dump) and restore into an isolated temporary database (`pk_groceries_restore_drill`), verified 9 migrations and 53 products, and dropped the temporary database.
+- [x] **Catalogue import readiness**: added `POST /v1/admin/products/import` with Zod validation, duplicate SKU detection (409), category slug checks, opening stock movements, and `AuditLog` entries, plus `docs/CATALOGUE_IMPORT_TEMPLATE.csv` (clearly marked DEMO).
+- [x] **Android QA & wishlist**: added wishlist save button on `apps/mobile/app/products/[slug].tsx` and documented exact emulator/physical-device LAN QA steps in `docs/ANDROID_QA_PROCEDURE.md` (`adb`/emulator absent on this machine).
+- [x] **Expanded Playwright E2E**: extended `e2e/grocery-journey.spec.ts` to cover customer wishlist, `/account/support` notifications & support ticket submission, and admin `/coupons`, `/crm` ticket resolution, `/reports`, and `/staff`.
+- [x] **Deployment & security audit**: added `docs/DEPLOYMENT_CHECKLIST.md`; ran `pnpm audit --prod` (reported `multer < 2.1.0` transitive via `@nestjs/platform-express`; no file-upload routes are exposed); verified no secrets in frontend bundles.
+
+**Verification:** `pnpm format:check`, `pnpm typecheck` (8/8), `pnpm lint` (6/6), `pnpm test` (17 tests across shared, web, mobile, and API unit + integration), `pnpm build` (API, Web, Admin, Expo Android bundle), and `pnpm test:e2e` (1/1 Chromium journey) all passed.
+
+**Remaining launch blockers:** Android emulator/device runtime QA, staging k6 load test (`k6` not installed here), owner-supplied catalogue/delivery/UPI/payment/notification credentials, and production hosting/DNS setup.
