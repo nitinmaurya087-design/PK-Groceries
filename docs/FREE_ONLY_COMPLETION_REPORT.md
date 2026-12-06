@@ -57,7 +57,7 @@ Repository: `/Users/nitinmaurya/PK-Groceries` (`https://github.com/nitinmaurya08
 
 ## 5. Actions Requiring Owner Login or Manual Decision
 
-1. **GitHub Push:** Authorize pushing local `PK-Groceries` commits to `nitinmaurya087-design/PK-Groceries` (`main`).
-2. **Free Database & Hosting:** Sign up/sign in to **Neon Free** (`https://console.neon.tech`, permanent free Postgres) or **Supabase Free** (`https://supabase.com`), and confirm deploying `render.yaml` (`pk-groceries-api-staging` on Render Free) + **Cloudflare Pages** (commercial-eligible free frontend).
+1. **GitHub Pull Request:** `release/staging-free-launch` is pushed and PR #1 (`https://github.com/nitinmaurya087-design/PK-Groceries/pull/1`) is open for review (not merged to `main`).
+2. **Free Database & Hosting:** Render Free Postgres returned `"cannot have more than one active free tier database"` (occupied by `realtime-db`). Sign in to **Neon Free** (`https://console.neon.tech`) for permanent free Postgres, and **Cloudflare** (`https://dash.cloudflare.com`) for commercial-eligible free Pages hosting.
 3. **Browser Sign-Ins:** Complete login in the browser pane for **Firebase** (`https://console.firebase.google.com`) and **Brevo** (`https://app.brevo.com`).
 4. **Business Inputs:** Upload the owner's UPI QR image, confirm delivery fees/policies & real catalogue CSV, and enable USB debugging on the Android phone for physical QA.
