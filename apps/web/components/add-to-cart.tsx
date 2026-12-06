@@ -34,6 +34,22 @@ export function AddToCart({
       setBusy(false);
     }
   }
+  async function saveToWishlist() {
+    setMessage('');
+    setBusy(true);
+    try {
+      await apiRequest(
+        '/v1/wishlist',
+        { method: 'POST', body: JSON.stringify({ productId }) },
+        true,
+      );
+      setMessage('Saved to your wishlist.');
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : 'Could not update wishlist.');
+    } finally {
+      setBusy(false);
+    }
+  }
   if (isDemo)
     return (
       <p className="demo">
@@ -49,9 +65,12 @@ export function AddToCart({
       </Link>
     );
   return (
-    <div>
+    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
       <button className="cta" disabled={busy} onClick={add}>
         {busy ? 'Adding…' : 'Add to cart'}
+      </button>
+      <button type="button" disabled={busy} onClick={saveToWishlist}>
+        Save to wishlist
       </button>
       {message && <p role="status">{message}</p>}
     </div>

@@ -29,6 +29,9 @@ export const passwordChangeSchema = z.object({
 export const productQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   categoryId: z.string().cuid().optional(),
+  brand: z.string().trim().max(80).optional(),
+  inStock: z.enum(['true', 'false']).optional(),
+  sort: z.enum(['featured', 'price_asc', 'price_desc', 'newest', 'name']).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(50).default(24),
 });
@@ -68,6 +71,8 @@ export const deliverySettingsSchema = z
       .transform((values) => [...new Set(values)]),
     deliveryChargePaise: z.number().int().min(0).max(100_000_000),
     minimumOrderPaise: z.number().int().min(0).max(100_000_000),
+    freeDeliveryAbovePaise: z.number().int().min(0).max(100_000_000).nullable().optional(),
+    estimatedDeliveryText: z.string().trim().max(120).nullable().optional(),
     pickupEnabled: z.boolean(),
     deliveryEnabled: z.boolean(),
   })
@@ -85,6 +90,7 @@ export const productInputSchema = z.object({
   categoryId: z.string().cuid(),
   description: z.string().trim().max(2000).optional(),
   imageUrl: z.string().url().max(500).optional(),
+  brand: z.string().trim().max(80).nullable().optional(),
   lowStockAt: z.number().int().min(0).max(100000).default(5),
   unitLabel: z.string().trim().min(1).max(30),
   pricePaise: z.number().int().nonnegative(),
@@ -113,6 +119,7 @@ export const createOrderSchema = z
   .object({
     addressId: z.string().cuid().optional(),
     paymentMethod: z.enum(['CASH_ON_DELIVERY', 'PAY_AT_STORE', 'UPI_MANUAL']),
+    couponCode: z.string().trim().min(3).max(32).optional(),
     notes: z.string().trim().max(500).optional(),
   })
   .superRefine((input, context) => {

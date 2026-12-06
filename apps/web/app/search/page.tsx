@@ -13,12 +13,14 @@ const api = process.env.API_URL ?? 'http://localhost:4000';
 export default async function SearchPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string; categoryId?: string }>;
+  searchParams: Promise<{ q?: string; categoryId?: string; sort?: string; inStock?: string }>;
 }) {
   const params = await searchParams;
   const query = new URLSearchParams();
   if (params.q) query.set('q', params.q);
   if (params.categoryId) query.set('categoryId', params.categoryId);
+  if (params.sort) query.set('sort', params.sort);
+  if (params.inStock) query.set('inStock', params.inStock);
   query.set('pageSize', '50');
   let items: Product[] = [];
   let category: Category | undefined;
@@ -45,7 +47,8 @@ export default async function SearchPage({
             Product and price details are sample data until verified by the store.
           </p>
         </div>
-        <form action="/search">
+        <form action="/search" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          {params.categoryId && <input type="hidden" name="categoryId" value={params.categoryId} />}
           <input
             className="search"
             name="q"
@@ -53,6 +56,23 @@ export default async function SearchPage({
             placeholder="Search products…"
             aria-label="Search products"
           />
+          <select name="sort" defaultValue={params.sort ?? 'name'} aria-label="Sort products">
+            <option value="name">Name (A–Z)</option>
+            <option value="featured">Featured</option>
+            <option value="price_asc">Price: Low to High</option>
+            <option value="price_desc">Price: High to Low</option>
+            <option value="newest">Newest</option>
+          </select>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <input
+              type="checkbox"
+              name="inStock"
+              value="true"
+              defaultChecked={params.inStock === 'true'}
+            />{' '}
+            In stock only
+          </label>
+          <button type="submit">Apply</button>
         </form>
       </div>
       {error && (

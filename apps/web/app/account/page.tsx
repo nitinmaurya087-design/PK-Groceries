@@ -172,7 +172,13 @@ export default function AccountPage() {
             <Link href="/orders">Order history and tracking →</Link>
           </p>
           <p>
+            <Link href="/wishlist">Saved wishlist →</Link>
+          </p>
+          <p>
             <Link href="/account/addresses">Saved addresses →</Link>
+          </p>
+          <p>
+            <Link href="/account/support">Loyalty, notifications &amp; support →</Link>
           </p>
           <button onClick={signOut}>Sign out</button>
           <h2>Signed-in devices</h2>

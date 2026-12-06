@@ -28,6 +28,8 @@ type Config = {
   payAtStoreEnabled: boolean;
   pickupEnabled: boolean;
   minimumOrderPaise: number;
+  freeDeliveryAbovePaise: number | null;
+  estimatedDeliveryText: string | null;
   serviceablePincodes: string[];
   upiQrImageUrl: string | null;
 };
@@ -40,6 +42,12 @@ export function CheckoutForm() {
     'PAY_AT_STORE',
   );
   const [addressId, setAddressId] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    discountPaise: number;
+  } | null>(null);
+  const [couponError, setCouponError] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [ready, setReady] = useState(false);
@@ -95,6 +103,24 @@ export function CheckoutForm() {
       setBusy(false);
     }
   }
+  async function applyCoupon() {
+    if (!couponInput.trim()) return;
+    setCouponError('');
+    try {
+      const res = await apiRequest<{ code: string; discountPaise: number }>(
+        '/v1/coupons/validate',
+        {
+          method: 'POST',
+          body: JSON.stringify({ code: couponInput.trim(), subtotalPaise: subtotal }),
+        },
+        true,
+      );
+      setAppliedCoupon({ code: res.code, discountPaise: res.discountPaise });
+    } catch (e) {
+      setAppliedCoupon(null);
+      setCouponError(e instanceof Error ? e.message : 'Coupon could not be applied.');
+    }
+  }
   async function placeOrder() {
     setBusy(true);
     setMessage('');
@@ -102,6 +128,7 @@ export function CheckoutForm() {
       const payload = {
         paymentMethod: method,
         ...(method !== 'PAY_AT_STORE' ? { addressId } : {}),
+        ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
       };
       const idempotencyKey = await getPendingCheckoutKey(
         {
@@ -266,9 +293,44 @@ export function CheckoutForm() {
         <p>
           Subtotal <strong>₹{(subtotal / 100).toFixed(2)}</strong>
         </p>
+        <div style={{ display: 'flex', gap: 8, margin: '10px 0' }}>
+          <input
+            aria-label="Coupon code"
+            value={couponInput}
+            onChange={(e) => setCouponInput(e.target.value)}
+            placeholder="Coupon code"
+          />
+          <button type="button" onClick={applyCoupon} disabled={busy || !couponInput.trim()}>
+            Apply
+          </button>
+        </div>
+        {couponError && (
+          <p role="alert" className="apierror">
+            {couponError}
+          </p>
+        )}
+        {appliedCoupon && (
+          <p>
+            Coupon ({appliedCoupon.code}){' '}
+            <strong>-₹{(appliedCoupon.discountPaise / 100).toFixed(2)}</strong>{' '}
+            <button type="button" onClick={() => setAppliedCoupon(null)}>
+              Remove
+            </button>
+          </p>
+        )}
         {method !== 'PAY_AT_STORE' && (
           <p>
-            Delivery <strong>₹{((config?.deliveryChargePaise ?? 0) / 100).toFixed(2)}</strong>
+            Delivery{' '}
+            <strong>
+              ₹
+              {(
+                (config?.freeDeliveryAbovePaise !== null &&
+                config?.freeDeliveryAbovePaise !== undefined &&
+                subtotal >= config.freeDeliveryAbovePaise
+                  ? 0
+                  : (config?.deliveryChargePaise ?? 0)) / 100
+              ).toFixed(2)}
+            </strong>
           </p>
         )}
         {method !== 'PAY_AT_STORE' && subtotal < (config?.minimumOrderPaise ?? 0) && (

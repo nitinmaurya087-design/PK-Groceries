@@ -16,6 +16,7 @@ import { AuthGuard } from './auth/auth.guard';
 import { AuthUser, CurrentUser } from './auth/current-user';
 import { PrismaService } from './prisma.service';
 import { calculateSubtotalPaise } from './order-pricing';
+import { NotificationsService } from './notifications.service';
 import {
   assertSameRequest,
   fingerprintRequest,
@@ -26,7 +27,10 @@ import {
 @Controller('v1/orders')
 @UseGuards(AuthGuard)
 export class OrdersController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
   @Get() list(@CurrentUser() user: AuthUser) {
     return this.prisma.order.findMany({
       where: { userId: user.sub },
@@ -190,14 +194,64 @@ export class OrdersController {
     const subtotalPaise = calculateSubtotalPaise(
       cart.items.map(({ product, quantity }) => ({ pricePaise: product.pricePaise, quantity })),
     );
+    if (
+      requiresDelivery &&
+      settings?.freeDeliveryAbovePaise !== null &&
+      settings?.freeDeliveryAbovePaise !== undefined &&
+      subtotalPaise >= settings.freeDeliveryAbovePaise
+    ) {
+      deliveryPaise = 0;
+    }
     if (requiresDelivery && subtotalPaise < (settings?.minimumOrderPaise ?? 0))
       throw new BadRequestException('Your order is below the store minimum for delivery.');
-    if (!Number.isSafeInteger(subtotalPaise + deliveryPaise))
-      throw new BadRequestException('Order total exceeds the supported amount.');
     const orderNumber = `PK-${new Date().toISOString().slice(0, 10).replaceAll('-', '')}-${randomUUID().slice(0, 8).toUpperCase()}`;
     try {
-      return await this.prisma.$transaction(
+      const createdOrder = await this.prisma.$transaction(
         async (tx) => {
+          let discountPaise = 0;
+          let appliedCouponCode: string | null = null;
+          if (input.couponCode) {
+            const coupon = await tx.coupon.findUnique({
+              where: { code: input.couponCode.trim().toUpperCase() },
+            });
+            if (!coupon || !coupon.isActive) {
+              throw new BadRequestException('Coupon code is invalid or inactive.');
+            }
+            if (coupon.expiresAt && coupon.expiresAt.getTime() < Date.now()) {
+              throw new BadRequestException('Coupon has expired.');
+            }
+            if (coupon.usageLimit !== null && coupon.usedCount >= coupon.usageLimit) {
+              throw new BadRequestException('Coupon usage limit has been reached.');
+            }
+            if (subtotalPaise < coupon.minOrderPaise) {
+              throw new BadRequestException(
+                `Minimum order of ₹${(coupon.minOrderPaise / 100).toFixed(2)} required for this coupon.`,
+              );
+            }
+            discountPaise =
+              coupon.discountType === 'PERCENT'
+                ? Math.floor((subtotalPaise * coupon.discountValue) / 100)
+                : coupon.discountValue;
+            if (coupon.maxDiscountPaise !== null) {
+              discountPaise = Math.min(discountPaise, coupon.maxDiscountPaise);
+            }
+            discountPaise = Math.min(discountPaise, subtotalPaise);
+            appliedCouponCode = coupon.code;
+            const updatedCoupon = await tx.coupon.updateMany({
+              where: {
+                id: coupon.id,
+                isActive: true,
+                ...(coupon.usageLimit !== null ? { usedCount: { lt: coupon.usageLimit } } : {}),
+              },
+              data: { usedCount: { increment: 1 } },
+            });
+            if (updatedCoupon.count !== 1) {
+              throw new ConflictException('Coupon usage limit was just reached.');
+            }
+          }
+          const totalPaise = subtotalPaise + deliveryPaise - discountPaise;
+          if (!Number.isSafeInteger(totalPaise) || totalPaise < 0)
+            throw new BadRequestException('Order total exceeds the supported amount.');
           for (const item of cart.items) {
             const updated = await tx.product.updateMany({
               where: {
@@ -232,8 +286,9 @@ export class OrdersController {
               channel: 'ONLINE',
               subtotalPaise,
               deliveryPaise,
-              discountPaise: 0,
-              totalPaise: subtotalPaise + deliveryPaise,
+              discountPaise,
+              couponCode: appliedCouponCode,
+              totalPaise,
               idempotencyScope,
               idempotencyKey,
               idempotencyHash,
@@ -259,6 +314,13 @@ export class OrdersController {
         },
         { isolationLevel: 'Serializable' },
       );
+      await this.notifications.enqueueOrderNotification({
+        userId: user.sub,
+        eventType: 'ORDER_PLACED',
+        title: `Order ${createdOrder.orderNumber} placed`,
+        body: `Your order of ₹${(createdOrder.totalPaise / 100).toFixed(2)} has been received.`,
+      });
+      return createdOrder;
     } catch (error) {
       if (
         error instanceof BadRequestException ||

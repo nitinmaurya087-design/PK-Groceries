@@ -17,6 +17,10 @@ import { PosController } from './pos.controller';
 import { ReportsController } from './reports.controller';
 import { AdminCrmController, CustomerCrmController } from './crm.controller';
 import { CouponsController } from './coupons.controller';
+import { NotificationsController } from './notifications.controller';
+import { NotificationsService } from './notifications.service';
+import { WishlistController } from './wishlist.controller';
+import { PaymentsController } from './payments.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { PrismaService } from './prisma.service';
@@ -53,10 +57,14 @@ if (!jwtSecret || (process.env.NODE_ENV === 'production' && jwtSecret.length < 3
     AdminCrmController,
     CustomerCrmController,
     CouponsController,
+    NotificationsController,
+    WishlistController,
+    PaymentsController,
   ],
   providers: [
     PrismaService,
     SessionsService,
+    NotificationsService,
     AuthGuard,
     RolesGuard,
     { provide: APP_GUARD, useClass: ThrottlerGuard },

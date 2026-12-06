@@ -144,6 +144,12 @@ export default function ProfileScreen() {
           <Link href="/orders" style={s.link}>
             Order history and tracking →
           </Link>
+          <Link href="/wishlist" style={s.link}>
+            Saved wishlist →
+          </Link>
+          <Link href="/notifications" style={s.link}>
+            Loyalty &amp; notifications →
+          </Link>
           <Text style={s.section}>Change password</Text>
           <TextInput
             accessibilityLabel="Current password"

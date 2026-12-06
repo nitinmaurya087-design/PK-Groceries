@@ -1249,4 +1249,70 @@ test('API integration: registration, admin authorization, categories, stock, car
   assert.equal(validatedCoupon.response.status, 200);
   assert.equal(validatedCoupon.body?.discountPaise, 500);
   await prisma.coupon.deleteMany({ where: { id: createdCoupon.body?.id } });
+
+  // Catalog suggestions & sorting
+  const suggestions = await request(
+    `/v1/products/suggestions?q=${encodeURIComponent(`IT-${suffix}`)}`,
+  );
+  assert.equal(suggestions.response.status, 200);
+  assert.ok(
+    Array.isArray(suggestions.body) &&
+      suggestions.body.some((p: { id?: string }) => p.id === productId),
+  );
+
+  const sortedCatalog = await request('/v1/products?sort=price_asc&inStock=true');
+  assert.equal(sortedCatalog.response.status, 200);
+  assert.ok(Array.isArray(sortedCatalog.body?.items));
+
+  // Wishlist add / list / remove
+  const addedWishlist = await request(
+    '/v1/wishlist',
+    { method: 'POST', body: JSON.stringify({ productId }) },
+    freshCustomerToken,
+  );
+  assert.equal(addedWishlist.response.status, 201);
+  const wishlistList = await request('/v1/wishlist', {}, freshCustomerToken);
+  assert.equal(wishlistList.response.status, 200);
+  assert.ok(
+    Array.isArray(wishlistList.body) &&
+      wishlistList.body.some((w: { productId?: string }) => w.productId === productId),
+  );
+  const removedWishlist = await request(
+    `/v1/wishlist/${productId}`,
+    { method: 'DELETE' },
+    freshCustomerToken,
+  );
+  assert.equal(removedWishlist.response.status, 200);
+
+  // Payment methods & unconfigured gateway guard
+  const paymentMethods = await request('/v1/payments/methods');
+  assert.equal(paymentMethods.response.status, 200);
+  assert.equal(paymentMethods.body?.razorpay, false);
+
+  const unconfiguredRazorpay = await request(
+    '/v1/payments/razorpay/create-order',
+    { method: 'POST', body: JSON.stringify({ orderId: posSale.body?.id }) },
+    freshCustomerToken,
+  );
+  assert.equal(unconfiguredRazorpay.response.status, 503);
+
+  // Notifications & Admin reports / staff / audit logs
+  const myNotifications = await request('/v1/notifications', {}, freshCustomerToken);
+  assert.equal(myNotifications.response.status, 200);
+  assert.ok(Array.isArray(myNotifications.body));
+
+  const outboxRes = await request('/v1/admin/notifications/outbox', {}, adminToken);
+  assert.equal(outboxRes.response.status, 200);
+
+  const staffList = await request('/v1/admin/staff', {}, adminToken);
+  assert.equal(staffList.response.status, 200);
+  assert.ok(Array.isArray(staffList.body) && staffList.body.length >= 1);
+
+  const auditLogs = await request('/v1/admin/audit-logs', {}, adminToken);
+  assert.equal(auditLogs.response.status, 200);
+
+  const productReport = await request('/v1/admin/reports/products', {}, adminToken);
+  assert.equal(productReport.response.status, 200);
+  const refundReport = await request('/v1/admin/reports/refunds', {}, adminToken);
+  assert.equal(refundReport.response.status, 200);
 });

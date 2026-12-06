@@ -289,3 +289,17 @@ This is the working implementation roadmap. A phase is marked complete only when
 - Customer-facing web/mobile UIs for wishlist, coupon entry at checkout, loyalty/support ticket screens, and staff user management remain open.
 
 **Next recommended task:** test the Android app on an emulator/device, run a staging backup/restore drill and 200–500 VU load test, and wire owner-supplied catalogue, delivery zones, and payment/notification credentials.
+
+## Phase 20 — Full-platform feature completion, payments/notifications architecture, and load testing
+
+- [x] Customer Web (`apps/web`): added search sorting (`featured`, `price_asc`, `price_desc`, `newest`, `name`) & `inStock` filtering, `/wishlist` + product detail wishlist toggle, coupon code application & free-delivery threshold in checkout, and `/account/support` (loyalty points, in-app notifications, and support tickets).
+- [x] Admin Dashboard (`apps/admin`): expanded `/dashboard` with date-range analytics, average order value, best-selling products, recent orders, and online-vs-POS breakdown; expanded `/reports` with product performance, refund reports, and CSV export; added `/staff` for staff account management, audit logs, and notification outbox monitoring.
+- [x] Android (`apps/mobile`): added `/wishlist`, `/notifications` (loyalty balance, notifications, support tickets), and coupon & free-delivery checkout support.
+- [x] Backend API (`apps/api`): added `WishlistController`, `NotificationsService` & `NotificationsController` (durable `NotificationOutbox`), `PaymentsController` (Razorpay order/webhook HMAC-SHA256 adapter that returns `503` when credentials are absent), catalog suggestions (`GET /v1/products/suggestions`), transactional `couponCode` checkout application, `AuditLog` & staff management, and CSV report exports.
+- [x] Load Testing & Docs: added `loadtests/pk-groceries-k6.js` (50–500 VU staging script) and `docs/PRODUCTION_AND_LOAD_TESTING.md`.
+
+**Migration:** `20261206083310_add_wishlist_payments_notifications_audit_settings` created and applied locally without resetting the database. All 9 Prisma migrations are applied.
+
+**Verification:** `pnpm format:check`, `pnpm typecheck` (8/8), `pnpm lint` (6/6), `pnpm test` (shared, web, mobile, and API unit + integration tests including `payments.test.ts`), `pnpm build` (API, Web, Admin, and Expo Android JS bundle), and `pnpm test:e2e` (Playwright Chromium) all passed.
+
+**Remaining:** Android emulator/physical device runtime testing, staging k6 execution (200–500 VUs), backup/restore drill against a staging DB, and owner-supplied catalogue, delivery zones, payment gateway, and notification credentials.

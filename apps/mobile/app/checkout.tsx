@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { apiRequest, getToken } from '../lib/api';
 import { clearPendingCheckoutKey, getPendingCheckoutKey } from '../lib/checkout-idempotency';
@@ -24,6 +32,7 @@ type Config = {
   deliveryEnabled: boolean;
   deliveryChargePaise: number | null;
   minimumOrderPaise: number;
+  freeDeliveryAbovePaise: number | null;
   pickupEnabled: boolean;
   serviceablePincodes: string[];
 };
@@ -35,6 +44,11 @@ export default function CheckoutScreen() {
   const [config, setConfig] = useState<Config | null>(null);
   const [fulfilment, setFulfilment] = useState<Fulfilment>('PICKUP');
   const [addressId, setAddressId] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{
+    code: string;
+    discountPaise: number;
+  } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -66,7 +80,12 @@ export default function CheckoutScreen() {
     [cart],
   );
   const selectedAddress = addresses.find((address) => address.id === addressId);
-  const deliveryCharge = fulfilment === 'DELIVERY' ? (config?.deliveryChargePaise ?? 0) : 0;
+  const freeDelivery =
+    config?.freeDeliveryAbovePaise !== null &&
+    config?.freeDeliveryAbovePaise !== undefined &&
+    subtotal >= config.freeDeliveryAbovePaise;
+  const deliveryCharge =
+    fulfilment === 'DELIVERY' ? (freeDelivery ? 0 : (config?.deliveryChargePaise ?? 0)) : 0;
   const available = Boolean(
     cart?.items.length &&
     cart.items.every((item) => !item.product.isDemo && item.product.stockQty >= item.quantity),
@@ -93,8 +112,15 @@ export default function CheckoutScreen() {
     try {
       const payload =
         fulfilment === 'PICKUP'
-          ? { paymentMethod: 'PAY_AT_STORE' as const }
-          : { paymentMethod: 'CASH_ON_DELIVERY' as const, addressId };
+          ? {
+              paymentMethod: 'PAY_AT_STORE' as const,
+              ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
+            }
+          : {
+              paymentMethod: 'CASH_ON_DELIVERY' as const,
+              addressId,
+              ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
+            };
       const idempotencyKey = await getPendingCheckoutKey({
         ...payload,
         items:
@@ -190,6 +216,57 @@ export default function CheckoutScreen() {
         )}
       </View>
       <View style={s.card}>
+        <Text style={s.heading}>Coupon</Text>
+        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+          <TextInput
+            value={couponInput}
+            onChangeText={setCouponInput}
+            placeholder="Coupon code"
+            autoCapitalize="characters"
+            style={{
+              flex: 1,
+              borderWidth: 1,
+              borderColor: '#d7ded7',
+              borderRadius: 8,
+              padding: 10,
+            }}
+          />
+          <Pressable
+            style={{
+              borderWidth: 1,
+              borderColor: '#18683c',
+              borderRadius: 8,
+              paddingVertical: 10,
+              paddingHorizontal: 14,
+            }}
+            onPress={async () => {
+              setError('');
+              try {
+                const res = await apiRequest<{ code: string; discountPaise: number }>(
+                  '/v1/coupons/validate',
+                  {
+                    method: 'POST',
+                    body: JSON.stringify({ code: couponInput.trim(), subtotalPaise: subtotal }),
+                  },
+                  true,
+                );
+                setAppliedCoupon(res);
+              } catch (e) {
+                setAppliedCoupon(null);
+                setError(e instanceof Error ? e.message : 'Invalid coupon.');
+              }
+            }}
+          >
+            <Text style={{ color: '#18683c', fontWeight: '700' }}>Apply</Text>
+          </Pressable>
+        </View>
+        {appliedCoupon && (
+          <Text style={s.note}>
+            Applied {appliedCoupon.code}: -₹{(appliedCoupon.discountPaise / 100).toFixed(2)}
+          </Text>
+        )}
+      </View>
+      <View style={s.card}>
         <Text style={s.heading}>Order summary</Text>
         {cart.items.map((item) => (
           <Text key={item.id} style={s.row}>
@@ -201,7 +278,10 @@ export default function CheckoutScreen() {
         {fulfilment === 'DELIVERY' && (
           <Text style={s.row}>Delivery charge · ₹{(deliveryCharge / 100).toFixed(2)}</Text>
         )}
-        <Text style={s.total}>Total · ₹{((subtotal + deliveryCharge) / 100).toFixed(2)}</Text>
+        <Text style={s.total}>
+          Total · ₹
+          {((subtotal + deliveryCharge - (appliedCoupon?.discountPaise ?? 0)) / 100).toFixed(2)}
+        </Text>
         <Text style={s.note}>
           {fulfilment === 'PICKUP'
             ? 'No payment is taken in this app. Payment remains pending until store staff record collection.'

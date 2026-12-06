@@ -58,16 +58,19 @@ model User {
   phone        String        @unique
   passwordHash String
   role         UserRole      @default(CUSTOMER)
-  isActive     Boolean       @default(true)
-  createdAt    DateTime      @default(now())
-  updatedAt    DateTime      @updatedAt
-  addresses    Address[]
+  isActive            Boolean              @default(true)
+  marketingOptIn      Boolean              @default(false)
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  addresses           Address[]
   cart                Cart?
   orders              Order[]
   sessions            AuthSession[]
   posShifts           PosShift[]
   supportTickets      SupportTicket[]
   loyaltyTransactions LoyaltyTransaction[]
+  wishlistItems       WishlistItem[]
+  notifications       NotificationOutbox[]
 
   @@index([role, isActive])
 }
@@ -103,13 +106,15 @@ model SessionRefreshToken {
 }
 
 model StoreSettings {
-  id                  Int      @id @default(1)
-  serviceablePincodes String[] @default([])
-  deliveryChargePaise Int      @default(0)
-  minimumOrderPaise   Int      @default(0)
-  pickupEnabled       Boolean  @default(true)
-  deliveryEnabled     Boolean  @default(false)
-  updatedAt           DateTime @updatedAt
+  id                     Int      @id @default(1)
+  serviceablePincodes    String[] @default([])
+  deliveryChargePaise    Int      @default(0)
+  minimumOrderPaise      Int      @default(0)
+  freeDeliveryAbovePaise Int?
+  estimatedDeliveryText  String?
+  pickupEnabled          Boolean  @default(true)
+  deliveryEnabled        Boolean  @default(false)
+  updatedAt              DateTime @updatedAt
 }
 
 model Address {
@@ -158,6 +163,7 @@ model Product {
   slug                 String                @unique
   description          String?
   imageUrl             String?
+  brand                String?
   unit                 ProductUnit           @default(EACH)
   unitLabel            String                @default("each")
   pricePaise           Int
@@ -177,6 +183,7 @@ model Product {
   purchaseOrderLines   PurchaseOrderLine[]
   purchaseReceiptLines PurchaseReceiptLine[]
   purchaseReturnLines  PurchaseReturnLine[]
+  wishlistItems        WishlistItem[]
 
   @@index([categoryId, isActive])
   @@index([name])
@@ -363,6 +370,7 @@ model Order {
   subtotalPaise    Int
   deliveryPaise    Int           @default(0)
   discountPaise    Int           @default(0)
+  couponCode       String?
   totalPaise       Int
   notes            String?
   idempotencyScope String?
@@ -372,9 +380,10 @@ model Order {
   updatedAt        DateTime      @updatedAt
   user             User          @relation(fields: [userId], references: [id])
   address          Address?      @relation(fields: [addressId], references: [id])
-  items            OrderItem[]
-  events           OrderEvent[]
-  refunds          OrderRefund[]
+  items               OrderItem[]
+  events              OrderEvent[]
+  refunds             OrderRefund[]
+  paymentTransactions PaymentTransaction[]
 
   @@unique([idempotencyScope, idempotencyKey])
   @@index([userId, createdAt])
@@ -503,4 +512,81 @@ model Coupon {
   updatedAt        DateTime     @updatedAt
 
   @@index([isActive, expiresAt])
+}
+
+model WishlistItem {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([userId, createdAt])
+}
+
+model PaymentTransaction {
+  id                String   @id @default(cuid())
+  orderId           String
+  provider          String
+  providerOrderId   String?
+  providerPaymentId String?
+  amountPaise       Int
+  currency          String   @default("INR")
+  status            String
+  idempotencyKey    String?  @unique
+  rawPayload        Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  order             Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@index([providerOrderId])
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  PUSH
+  WHATSAPP
+}
+
+enum NotificationStatus {
+  PENDING
+  SENT
+  FAILED
+  SKIPPED_UNCONFIGURED
+}
+
+model NotificationOutbox {
+  id        String              @id @default(cuid())
+  userId    String?
+  channel   NotificationChannel @default(IN_APP)
+  eventType String
+  title     String
+  body      String
+  status    NotificationStatus  @default(PENDING)
+  attempts  Int                 @default(0)
+  lastError String?
+  readAt    DateTime?
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+  user      User?               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@index([status, createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([entityType, createdAt])
 }

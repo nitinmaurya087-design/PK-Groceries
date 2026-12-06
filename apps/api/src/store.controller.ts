@@ -18,6 +18,8 @@ export class StoreController {
       upiQrImageUrl: upiEnabled ? process.env.UPI_QR_IMAGE_URL : null,
       deliveryChargePaise: deliveryEnabled ? (settings?.deliveryChargePaise ?? null) : null,
       minimumOrderPaise: settings?.minimumOrderPaise ?? 0,
+      freeDeliveryAbovePaise: settings?.freeDeliveryAbovePaise ?? null,
+      estimatedDeliveryText: settings?.estimatedDeliveryText ?? null,
       pickupEnabled: settings?.pickupEnabled ?? true,
       serviceablePincodes: deliveryEnabled ? (settings?.serviceablePincodes ?? []) : [],
       payAtStoreEnabled: settings?.pickupEnabled ?? true,
@@ -42,10 +44,16 @@ export class StoreController {
   async updateSettings(@Body() body: unknown) {
     const parsed = deliverySettingsSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const { freeDeliveryAbovePaise, estimatedDeliveryText, ...rest } = parsed.data;
+    const data = {
+      ...rest,
+      ...(freeDeliveryAbovePaise !== undefined ? { freeDeliveryAbovePaise } : {}),
+      ...(estimatedDeliveryText !== undefined ? { estimatedDeliveryText } : {}),
+    };
     return this.prisma.storeSettings.upsert({
       where: { id: 1 },
-      update: parsed.data,
-      create: { id: 1, ...parsed.data },
+      update: data,
+      create: { id: 1, ...data },
     });
   }
 }
