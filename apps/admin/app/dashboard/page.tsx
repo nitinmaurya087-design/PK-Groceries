@@ -63,6 +63,7 @@ export default function Dashboard() {
           </a>
           <Link href="/products">Products & categories</Link>
           <Link href="/inventory">Inventory</Link>
+          <Link href="/purchases">Suppliers & purchases</Link>
           <Link href="/orders">Orders</Link>
           <Link href="/pos">Point of sale</Link>
           <Link href="/reports">Sales reports</Link>

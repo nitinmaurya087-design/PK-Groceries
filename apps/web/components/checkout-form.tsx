@@ -1,7 +1,8 @@
 'use client';
-import { FormEvent, useEffect, useRef, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { apiRequest } from '@/lib/api';
+import { clearPendingCheckoutKey, getPendingCheckoutKey } from '@/lib/checkout-idempotency';
 type Address = {
   id: string;
   label: string;
@@ -17,7 +18,7 @@ type Cart = {
   items: Array<{
     id: string;
     quantity: number;
-    product: { name: string; pricePaise: number; stockQty: number };
+    product: { id: string; name: string; pricePaise: number; stockQty: number };
   }>;
 };
 type Config = {
@@ -42,7 +43,6 @@ export function CheckoutForm() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [ready, setReady] = useState(false);
-  const requestKey = useRef<{ fingerprint: string; key: string } | null>(null);
   useEffect(() => {
     void import('@/lib/api').then(({ customerSession }) =>
       customerSession().then((signedIn) => {
@@ -103,19 +103,26 @@ export function CheckoutForm() {
         paymentMethod: method,
         ...(method !== 'PAY_AT_STORE' ? { addressId } : {}),
       };
-      const fingerprint = JSON.stringify(payload);
-      if (requestKey.current?.fingerprint !== fingerprint) {
-        requestKey.current = { fingerprint, key: crypto.randomUUID() };
-      }
+      const idempotencyKey = await getPendingCheckoutKey(
+        {
+          ...payload,
+          items:
+            cart?.items
+              .map(({ product, quantity }) => ({ productId: product.id, quantity }))
+              .sort((left, right) => left.productId.localeCompare(right.productId)) ?? [],
+        },
+        window.localStorage,
+      );
       const order = await apiRequest<{ id: string }>(
         '/v1/orders',
         {
           method: 'POST',
-          headers: { 'Idempotency-Key': requestKey.current.key },
+          headers: { 'Idempotency-Key': idempotencyKey },
           body: JSON.stringify(payload),
         },
         true,
       );
+      clearPendingCheckoutKey(window.localStorage);
       router.push(`/orders/${order.id}`);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : 'Order could not be placed.');

@@ -1,13 +1,18 @@
 import {
   BadRequestException,
+  Body,
   ConflictException,
   Controller,
-  Post,
-  Body,
+  Get,
   Headers,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { posSaleSchema } from '@pk-groceries/shared';
 import { AuthGuard } from './auth/auth.guard';
 import { AuthUser, CurrentUser } from './auth/current-user';
@@ -22,11 +27,165 @@ import {
   requireIdempotencyKey,
 } from './idempotency';
 
+const openShiftSchema = z
+  .object({
+    openingCashPaise: z.number().int().min(0).max(100000000),
+    notes: z.string().trim().max(500).optional().nullable(),
+  })
+  .strict();
+
+const closeShiftSchema = z
+  .object({
+    closingCashPaise: z.number().int().min(0).max(100000000),
+    notes: z.string().trim().max(500).optional().nullable(),
+  })
+  .strict();
+
 @Controller('v1/admin/pos')
 @UseGuards(AuthGuard, RolesGuard)
 @Roles('ADMIN', 'STAFF')
 export class PosController {
   constructor(private readonly prisma: PrismaService) {}
+
+  @Get('products')
+  async searchProducts(@Query('q') q?: string) {
+    const query = q?.trim() ?? '';
+    return this.prisma.product.findMany({
+      where: {
+        isActive: true,
+        isDemo: false,
+        ...(query
+          ? {
+              OR: [
+                { sku: { equals: query, mode: 'insensitive' } },
+                { name: { contains: query, mode: 'insensitive' } },
+                { sku: { contains: query, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: [{ stockQty: 'desc' }, { name: 'asc' }],
+      take: 40,
+      select: {
+        id: true,
+        name: true,
+        sku: true,
+        pricePaise: true,
+        stockQty: true,
+        unitLabel: true,
+      },
+    });
+  }
+
+  @Get('shifts/current')
+  currentShift(@CurrentUser() staff: AuthUser) {
+    return this.prisma.posShift.findFirst({
+      where: { staffId: staff.sub, status: 'OPEN' },
+      orderBy: { openedAt: 'desc' },
+    });
+  }
+
+  @Get('shifts')
+  shifts() {
+    return this.prisma.posShift.findMany({
+      orderBy: { openedAt: 'desc' },
+      take: 50,
+      include: { staff: { select: { id: true, name: true, email: true } } },
+    });
+  }
+
+  @Post('shifts/open')
+  async openShift(@CurrentUser() staff: AuthUser, @Body() body: unknown) {
+    const parsed = openShiftSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const existing = await this.prisma.posShift.findFirst({
+      where: { staffId: staff.sub, status: 'OPEN' },
+      select: { id: true },
+    });
+    if (existing) throw new ConflictException('You already have an open POS shift.');
+    return this.prisma.posShift.create({
+      data: {
+        staffId: staff.sub,
+        openingCashPaise: parsed.data.openingCashPaise,
+        ...(parsed.data.notes ? { notes: parsed.data.notes } : {}),
+      },
+    });
+  }
+
+  @Post('shifts/close')
+  async closeShift(@CurrentUser() staff: AuthUser, @Body() body: unknown) {
+    const parsed = closeShiftSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    const shift = await this.prisma.posShift.findFirst({
+      where: { staffId: staff.sub, status: 'OPEN' },
+      orderBy: { openedAt: 'desc' },
+    });
+    if (!shift) throw new BadRequestException('No open POS shift found to close.');
+
+    const cashSales = await this.prisma.order.aggregate({
+      where: {
+        channel: 'POS',
+        paymentMethod: 'CASH_AT_POS',
+        paymentStatus: 'PAID',
+        userId: staff.sub,
+        createdAt: { gte: shift.openedAt },
+      },
+      _sum: { totalPaise: true },
+    });
+    const cashRefunds = await this.prisma.orderRefund.aggregate({
+      where: {
+        processedById: staff.sub,
+        method: 'CASH_AT_POS',
+        createdAt: { gte: shift.openedAt },
+      },
+      _sum: { amountPaise: true },
+    });
+    const expectedCashPaise =
+      shift.openingCashPaise +
+      (cashSales._sum.totalPaise ?? 0) -
+      (cashRefunds._sum.amountPaise ?? 0);
+    const variancePaise = parsed.data.closingCashPaise - expectedCashPaise;
+
+    return this.prisma.posShift.update({
+      where: { id: shift.id },
+      data: {
+        status: 'CLOSED',
+        closingCashPaise: parsed.data.closingCashPaise,
+        expectedCashPaise,
+        variancePaise,
+        closedAt: new Date(),
+        ...(parsed.data.notes !== undefined ? { notes: parsed.data.notes } : {}),
+      },
+    });
+  }
+
+  @Get('sales/:id/receipt')
+  async receipt(@Param('id') id: string) {
+    const order = await this.prisma.order.findFirst({
+      where: { id, channel: 'POS' },
+      include: {
+        items: true,
+        user: { select: { id: true, name: true } },
+        refunds: true,
+      },
+    });
+    if (!order) throw new NotFoundException('POS sale not found.');
+    return {
+      storeName: 'PK Groceries',
+      storeLocation: 'Musafirkhana, Amethi, Uttar Pradesh',
+      orderNumber: order.orderNumber,
+      createdAt: order.createdAt,
+      cashierName: order.user.name,
+      paymentMethod: order.paymentMethod,
+      paymentStatus: order.paymentStatus,
+      subtotalPaise: order.subtotalPaise,
+      discountPaise: order.discountPaise,
+      totalPaise: order.totalPaise,
+      items: order.items,
+      refunds: order.refunds,
+    };
+  }
+
   @Post('sales')
   async sell(
     @CurrentUser() staff: AuthUser,
@@ -43,10 +202,12 @@ export class PosController {
         throw new BadRequestException('Each product quantity is limited to 99 per sale.');
       quantities.set(item.productId, quantity);
     }
+    const paymentMethod = parsed.data.paymentMethod ?? 'CASH_AT_POS';
     const canonicalInput = {
       items: [...quantities.entries()]
         .sort(([left], [right]) => left.localeCompare(right))
         .map(([productId, quantity]) => ({ productId, quantity })),
+      paymentMethod,
       notes: parsed.data.notes ?? null,
     };
     const idempotencyScope = `POS:${staff.sub}`;
@@ -95,7 +256,7 @@ export class PosController {
               orderNumber,
               userId: staff.sub,
               status: 'DELIVERED',
-              paymentMethod: 'CASH_AT_POS',
+              paymentMethod,
               paymentStatus: 'PAID',
               channel: 'POS',
               subtotalPaise,
@@ -140,7 +301,11 @@ export class PosController {
         { isolationLevel: 'Serializable' },
       );
     } catch (error) {
-      if (isUniqueConflict(error) || isSerializationConflict(error)) {
+      if (
+        error instanceof BadRequestException ||
+        isUniqueConflict(error) ||
+        isSerializationConflict(error)
+      ) {
         const existing = await this.prisma.order.findUnique({
           where: { idempotencyScope_idempotencyKey: { idempotencyScope, idempotencyKey } },
           include: { items: true },

@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma.service';
+import { isAllowedOrigin, securityConfig } from '../security-config';
 
 @Injectable()
 export class AuthGuard implements CanActivate {
@@ -31,14 +32,12 @@ export class AuthGuard implements CanActivate {
     try {
       const claims = await this.jwt.verifyAsync<{ sub?: string; sid?: string }>(token);
       if (!claims.sub || !claims.sid) throw new Error('Missing subject or session');
-      if (!bearer && !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())) {
-        const allowedOrigins = (
-          process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3001'
-        )
-          .split(',')
-          .map((origin) => origin.trim())
-          .filter(Boolean);
-        if (!request.headers.origin || !allowedOrigins.includes(request.headers.origin))
+      const cookieAuthenticated = Boolean(cookieToken);
+      if (
+        cookieAuthenticated &&
+        !['GET', 'HEAD', 'OPTIONS'].includes(request.method.toUpperCase())
+      ) {
+        if (!isAllowedOrigin(request.headers.origin, securityConfig))
           throw new ForbiddenException('A valid request origin is required.');
       }
       const [user, session] = await Promise.all([

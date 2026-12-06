@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: pk_groceries
+          POSTGRES_PASSWORD: local_dev_password
+          POSTGRES_DB: pk_groceries
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://pk_groceries:local_dev_password@localhost:5432/pk_groceries?schema=public
+      JWT_SECRET: ci-only-secret-change-in-production-32chars
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @pk-groceries/database exec prisma validate
+      - run: pnpm --filter @pk-groceries/database exec prisma migrate deploy
+      - run: pnpm --filter @pk-groceries/database db:generate
+      - run: pnpm format:check
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build

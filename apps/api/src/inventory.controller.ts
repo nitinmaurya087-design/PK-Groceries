@@ -36,6 +36,54 @@ export class InventoryController {
     });
     return products.filter((product) => product.stockQty <= product.lowStockAt);
   }
+  @Get('movements')
+  movements() {
+    return this.prisma.stockMovement.findMany({
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      include: { product: { select: { id: true, name: true, sku: true } } },
+    });
+  }
+  @Get('valuation')
+  async valuation() {
+    const products = await this.prisma.product.findMany({
+      where: { isActive: true, isDemo: false },
+      orderBy: { name: 'asc' },
+      select: {
+        id: true,
+        name: true,
+        sku: true,
+        stockQty: true,
+        lowStockAt: true,
+        purchaseReceiptLines: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { unitCostPaise: true, createdAt: true },
+        },
+      },
+    });
+    const items = products.map((product) => {
+      const latestCost = product.purchaseReceiptLines[0]?.unitCostPaise ?? null;
+      const valuationPaise = latestCost !== null ? product.stockQty * latestCost : null;
+      return {
+        id: product.id,
+        name: product.name,
+        sku: product.sku,
+        stockQty: product.stockQty,
+        lowStockAt: product.lowStockAt,
+        lastUnitCostPaise: latestCost,
+        valuationPaise,
+      };
+    });
+    const totalValuedPaise = items.reduce((sum, item) => sum + (item.valuationPaise ?? 0), 0);
+    const valuedProductCount = items.filter((item) => item.valuationPaise !== null).length;
+    return {
+      totalValuedPaise,
+      valuedProductCount,
+      unvaluedProductCount: items.length - valuedProductCount,
+      items,
+    };
+  }
   @Patch(':id') async adjust(
     @CurrentUser() actor: AuthUser,
     @Param('id') id: string,

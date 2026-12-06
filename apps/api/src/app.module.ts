@@ -10,17 +10,21 @@ import { OrdersController } from './orders.controller';
 import { AdminController } from './admin.controller';
 import { AddressesController } from './addresses.controller';
 import { InventoryController } from './inventory.controller';
+import { PurchasesController } from './purchases.controller';
 import { StoreController } from './store.controller';
 import { AdminOrdersController } from './admin-orders.controller';
 import { PosController } from './pos.controller';
 import { ReportsController } from './reports.controller';
+import { AdminCrmController, CustomerCrmController } from './crm.controller';
+import { CouponsController } from './coupons.controller';
 import { AuthGuard } from './auth/auth.guard';
 import { RolesGuard } from './auth/roles.guard';
 import { PrismaService } from './prisma.service';
 import { SessionsService } from './auth/sessions.service';
+import { securityConfig } from './security-config';
 
 const jwtSecret =
-  process.env.JWT_SECRET ??
+  securityConfig.jwtSecret ||
   (process.env.NODE_ENV === 'production'
     ? undefined
     : 'local-development-secret-change-before-deploy-please');
@@ -41,10 +45,14 @@ if (!jwtSecret || (process.env.NODE_ENV === 'production' && jwtSecret.length < 3
     AdminController,
     AddressesController,
     InventoryController,
+    PurchasesController,
     StoreController,
     AdminOrdersController,
     PosController,
     ReportsController,
+    AdminCrmController,
+    CustomerCrmController,
+    CouponsController,
   ],
   providers: [
     PrismaService,

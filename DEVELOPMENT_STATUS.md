@@ -1,6 +1,6 @@
 # PK Groceries Development Status
 
-Updated: 2026-12-05
+Updated: 2026-12-06
 
 This is the working implementation roadmap. A phase is marked complete only when its acceptance evidence exists. This repository is an active foundation, **not a production-ready grocery platform**.
 
@@ -163,7 +163,7 @@ This is the working implementation roadmap. A phase is marked complete only when
 
 **At the Phase 13 checkpoint, remaining:** browser session hardening, refresh/revocation, dependency/security scanning, and production proxy/rate-limit review. The browser-cookie portion was completed in Phase 14 and persistent session management is recorded in Phase 15 below.
 
-## Current checkpoint and next work
+## Historical checkpoint before Phases 14–16 (superseded)
 
 - Phase 14 began at clean `main` SHA `03f7044167cc8493767311113d226194fbeb7a86`. Phase 15 verified the requested baseline was clean `main` at `92d4fc6cd4568f75c5c098e099043f372ab2aac7`, equal to `origin/main`.
 - Current database received only the additive `StoreSettings` migration. API/browser integration fixtures remove their unique test records and restore the prior settings row.
@@ -230,3 +230,62 @@ This is the working implementation roadmap. A phase is marked complete only when
 - Latest verified implementation commit SHA: `0d19c97897418310584002885f52fa2a50752449`. The following status-only commit records this SHA; the final pushed Git HEAD is reported separately.
 
 **Next priority after this phase:** add production-safe retention for expired auth-token history and configuration checks for trusted proxy/CORS/session-cookie settings; then Android emulator/device validation. Payment adapters, confirmed store catalogue and delivery data, notification providers, backups/restore, and measured load tests remain unimplemented.
+
+## Phase 17 — Production edge security, token retention, and durable checkout retries
+
+- [x] Add production environment validation for JWT/database configuration, exact HTTPS CORS origins, trusted hostnames, trusted proxy CIDRs, HTTPS enforcement, and compatible cookie settings. Express trusts only explicitly configured proxy CIDRs; forwarded host headers cannot override validated Host.
+- [x] Validate Host, CORS preflight, browser Origin and HTTPS behavior; centralize HttpOnly, Secure-in-production, SameSite, domain, path, and max-age cookie configuration.
+- [x] Add bounded cleanup for refresh-token hashes that expired more than 90 days ago, only when their session is revoked or expired. AuthSession rows remain as audit history; active sessions and recent expired tokens are retained.
+- [x] Fix checkout replay recovery when a concurrent same-key transaction commits before the retry reads the cart. POS replay recovery handles transaction rejection too.
+- [x] Persist opaque checkout retry keys in web localStorage and Android SecureStore, bound to a canonical payload digest. Only the digest and random key are stored; an unchanged payload reuses it after reload, changed cart/address/fulfillment creates a new one, and success clears it.
+- [x] Add focused security-config and web/mobile retry-helper tests, plus API integration coverage for production config, proxy/forwarded headers, CORS, Origin, cookies, retention, duplicate checkout/POS and stock consistency.
+- [x] Add `docs/FEATURE_MATRIX.md`, based on direct review of source, schemas, routes, app screens, scripts, and tests.
+
+**Migration:** no schema changes were required in this phase. The existing `20261206100000_add_order_idempotency` migration was present and applied; Prisma reported the database schema up to date. Earlier migrations were preserved.
+
+**Verification:** workspace typecheck and lint passed; `pnpm test` passed (16 tests: 5 shared schemas, 3 pricing, 3 security configuration, 2 web retry helper, 2 Android retry helper, and the database-backed API integration journey with additional security assertions). `pnpm format:check`, Prisma validation, Prisma migration status (6 migrations, database up to date), and production builds passed for web, admin, API, and Expo Android bundle. Playwright Chromium passed the customer/admin journey. Production edge tests use a local API process with production settings and a synthetic trusted loopback proxy; they do not certify a deployed proxy. Android tests exercise the retry helper and bundle, not a device/runtime. Existing Next.js plugin warnings, transient API connection-refused logs during static rendering, and Expo warnings remain.
+
+**Remaining:** supplier and purchase receiving was started in Phase 18; CRM, refunds/returns, coupons/promotions, notifications, deployment, backup/restore, external monitoring, measured load tests, Android device testing, real payment provider, production migration rehearsal, and owner-supplied verified catalogue/delivery/payment data remain. Production rate limiting remains process-local. See [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md) for the verified module-by-module status.
+
+**Next precise checkpoint:** complete the supplier/purchase slice with editing and deactivation, multiple-line purchase entry, purchase cancellation, and reporting. Never fabricate supplier, product cost, quantity, or payment records.
+
+## Phase 18 — Supplier and purchase receiving (initial vertical slice)
+
+- [x] Add additive Supplier, PurchaseOrder, PurchaseOrderLine, PurchaseReceipt, and PurchaseReceiptLine tables and a purchase-order lifecycle enum. No existing records or migrations were reset or edited.
+- [x] Add staff/admin supplier create/list, purchase-order create/list, and receipt endpoints with strict Zod validation, bounded reads, verified-product restrictions, purchase-line ownership checks, over-receipt prevention, and unit cost captured from staff input.
+- [x] Record purchase receipt, received quantity, last observed cost, accepted stock increments, and positive StockMovement rows atomically in a serializable transaction. Damaged units count as delivered but do not enter sellable inventory.
+- [x] Add globally unique receipt idempotency with a request fingerprint including purchase-order identity; concurrent replay returns the committed receipt without double-counting stock. Changed payloads and over-receipts are rejected.
+- [x] Add an admin supplier/purchase workflow and API plus Playwright coverage for supplier creation, purchase creation, damaged/partial receiving, and stock result.
+
+**Migration:** `20261206061844_add_supplier_purchase_receiving` was created and applied locally via Prisma migrate without resetting the database. Prisma validation passes and migration status reports all 6 migrations applied. Existing products and stock were left intact.
+
+**Verification:** API integration covers concurrent same-key receipt replay, received and damaged quantities, entered unit cost, one stock increment, and over-receipt rejection. Playwright exercises the admin workflow and checks final database stock. Workspace typecheck/lint/test/format/build and Prisma checks passed at the combined Phase 17/18 checkpoint; final results will be recorded after the last edits.
+
+**Remaining:** supplier edit/deactivate, multiple lines in the admin order form, purchase cancellation, supplier invoices/payables/payment records, returns, cost valuation, and purchase reports remain open. No real supplier or cost data was invented.
+
+**Next precise checkpoint:** add purchase-order editing/cancellation and supplier lifecycle controls with immutable receipt history. Broader priorities remain CRM, coupons, real payment integration, notifications, deployment/monitoring, backups, measured load tests, and Android hardware testing.
+
+## Phase 19 — Supplier lifecycle, procurement finance, inventory valuation, POS shifts/refunds, CRM, coupons, and CI/backups
+
+- [x] Complete supplier & purchase vertical slice: supplier detail/edit/activation (`GET/PATCH /v1/admin/suppliers/:id`), PO detail/edit/cancel (`GET/PATCH /v1/admin/purchases/:id`, `POST /v1/admin/purchases/:id/cancel`), multi-line PO entry in admin `/purchases`, partial & complete receiving with retry-safe `Idempotency-Key`, damaged quantity exclusion, and stock movement history (`GET /v1/admin/inventory/movements`).
+- [x] Add supplier payments, outstanding balance reports, and purchase returns (`SupplierPayment`, `PurchaseReturn`, `PurchaseReturnLine`, `GET /v1/admin/suppliers/reports`, `GET/POST /v1/admin/suppliers/:id/payments`, `POST /v1/admin/purchases/:id/returns`) with transactional stock deduction when returning sellable stock.
+- [x] Add inventory valuation at recorded purchase cost (`GET /v1/admin/inventory/valuation`, never fabricating cost from sale price) and display it on `/inventory`.
+- [x] Expand POS & refunds: fast POS product search (`GET /v1/admin/pos/products`), `CASH_AT_POS` / `UPI_MANUAL` support, shift open/close with cash reconciliation (`PosShift`, `POST /v1/admin/pos/shifts/open|close`, `GET /v1/admin/pos/shifts/current|shifts`), POS receipt endpoint (`GET /v1/admin/pos/sales/:id/receipt`), and transactional order/POS refunds with optional restock (`OrderRefund`, `POST /v1/admin/orders/:id/refund`).
+- [x] Add CRM & Coupons: customer segmentation & order/spend summaries (`GET /v1/admin/crm/customers`, `GET /v1/admin/crm/customers/:id`), loyalty points ledger (`LoyaltyTransaction`, `POST /v1/admin/crm/customers/:id/loyalty`, `GET /v1/crm/loyalty`), support tickets (`SupportTicket`, `GET/PATCH /v1/admin/crm/tickets`, `GET/POST /v1/crm/tickets`), and coupons (`Coupon`, `GET/POST/PATCH /v1/admin/coupons`, `POST /v1/coupons/validate`), plus admin `/crm` and `/coupons` pages.
+- [x] Add GitHub Actions CI workflow (`.github/workflows/ci.yml`) and PostgreSQL backup/restore scripts (`scripts/backup-db.sh`, `scripts/restore-db.sh`).
+- [x] Verify Phase 3 security & retry edge cases: concurrent duplicate POS sale test added, frontend bundles checked for secret leakage (none found), and Playwright Chromium journey updated to test partial + final receiving with damaged quantity and supplier/PO flow.
+
+**Migrations:** created and applied locally without data reset:
+
+- `20261206082039_add_supplier_payments_and_returns`
+- `20261206082159_add_pos_shifts_refunds_crm_coupons`
+  All 8 Prisma migrations are applied and `prisma validate` passes.
+
+**Known limitations & remaining work:**
+
+- Android app was bundled with Expo (`expo export --platform android`), not installed or exercised on a physical Android device or emulator.
+- No real payment gateway credentials, SMS/email/push notification provider credentials, or owner-supplied catalogue/delivery zones/UPI QR are configured.
+- No staging load test (200–500 virtual users), external security scan, or production deployment/backup restore drill against a live host has been run yet.
+- Customer-facing web/mobile UIs for wishlist, coupon entry at checkout, loyalty/support ticket screens, and staff user management remain open.
+
+**Next recommended task:** test the Android app on an emulator/device, run a staging backup/restore drill and 200–500 VU load test, and wire owner-supplied catalogue, delivery zones, and payment/notification credentials.

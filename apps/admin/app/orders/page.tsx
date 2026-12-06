@@ -86,6 +86,7 @@ export default function OrdersPage() {
           <Link href="/dashboard">Overview</Link>
           <Link href="/products">Products & categories</Link>
           <Link href="/inventory">Inventory</Link>
+          <Link href="/purchases">Suppliers & purchases</Link>
           <Link className="active" href="/orders">
             Orders
           </Link>

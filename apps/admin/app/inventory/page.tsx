@@ -10,15 +10,36 @@ type Product = {
   lowStockAt: number;
   isDemo: boolean;
 };
+type StockMovement = {
+  id: string;
+  quantity: number;
+  reason: string;
+  createdAt: string;
+  product: { id: string; name: string; sku: string };
+};
+type ValuationReport = {
+  totalValuedPaise: number;
+  valuedProductCount: number;
+  unvaluedProductCount: number;
+};
 export default function InventoryPage() {
   const [items, setItems] = useState<Product[]>([]);
+  const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [valuation, setValuation] = useState<ValuationReport | null>(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [delta, setDelta] = useState<Record<string, string>>({});
   const [reason, setReason] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState('');
   async function load() {
-    setItems(await adminRequest<Product[]>('/v1/admin/inventory/low-stock'));
+    const [lowStockRows, movementRows, valuationReport] = await Promise.all([
+      adminRequest<Product[]>('/v1/admin/inventory/low-stock'),
+      adminRequest<StockMovement[]>('/v1/admin/inventory/movements'),
+      adminRequest<ValuationReport>('/v1/admin/inventory/valuation'),
+    ]);
+    setItems(lowStockRows);
+    setMovements(movementRows.slice(0, 25));
+    setValuation(valuationReport);
   }
   useEffect(() => {
     load().catch((e) => setError(e instanceof Error ? e.message : 'Inventory could not load.'));
@@ -55,6 +76,7 @@ export default function InventoryPage() {
           <Link className="active" href="/inventory">
             Inventory
           </Link>
+          <Link href="/purchases">Suppliers & purchases</Link>
           <Link href="/orders">Orders</Link>
           <Link href="/pos">Point of sale</Link>
           <Link href="/settings">Delivery settings</Link>
@@ -109,6 +131,38 @@ export default function InventoryPage() {
                     {busy === item.id ? 'Saving…' : 'Adjust'}
                   </button>
                 </form>
+              </article>
+            ))
+          )}
+        </section>
+        <section className="panel">
+          <h2>Inventory valuation (at recorded purchase cost)</h2>
+          {valuation ? (
+            <p>
+              Total valued stock: <strong>₹{(valuation.totalValuedPaise / 100).toFixed(2)}</strong>{' '}
+              · {valuation.valuedProductCount} products with recorded cost ·{' '}
+              {valuation.unvaluedProductCount} products without purchase cost
+            </p>
+          ) : (
+            <p>Loading valuation…</p>
+          )}
+        </section>
+        <section className="panel">
+          <h2>Recent stock movements</h2>
+          {movements.length === 0 ? (
+            <p>No stock movements recorded yet.</p>
+          ) : (
+            movements.map((m) => (
+              <article className="admin-product" key={m.id}>
+                <div>
+                  <strong>
+                    {m.product.name} ({m.product.sku}) ·{' '}
+                    {m.quantity > 0 ? `+${m.quantity}` : m.quantity}
+                  </strong>
+                  <small>
+                    {m.reason} · {new Date(m.createdAt).toLocaleString()}
+                  </small>
+                </div>
               </article>
             ))
           )}

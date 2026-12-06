@@ -6,6 +6,7 @@ import {
   Get,
   Param,
   Patch,
+  Post,
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
@@ -40,6 +41,15 @@ const transitions: Record<string, string[]> = {
   CANCELLED: [],
 };
 
+const refundSchema = z
+  .object({
+    amountPaise: z.number().int().min(1).max(1000000000),
+    reason: z.string().trim().min(3).max(250),
+    method: z.string().trim().min(2).max(50).optional(),
+    restockItems: z.boolean().default(true),
+  })
+  .strict();
+
 @Controller('v1/admin/orders')
 @UseGuards(AuthGuard, RolesGuard)
 @Roles('ADMIN', 'STAFF')
@@ -51,6 +61,7 @@ export class AdminOrdersController {
         items: true,
         user: { select: { name: true, phone: true, email: true } },
         address: true,
+        refunds: true,
       },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -136,5 +147,68 @@ export class AdminOrdersController {
       });
       return updated;
     });
+  }
+  @Post(':id/refund')
+  async refund(@CurrentUser() actor: AuthUser, @Param('id') id: string, @Body() body: unknown) {
+    const parsed = refundSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
+    return this.prisma.$transaction(
+      async (tx) => {
+        const order = await tx.order.findUnique({
+          where: { id },
+          include: { items: true, refunds: true },
+        });
+        if (!order) throw new BadRequestException('Order not found.');
+        if (!['PAID', 'REFUNDED'].includes(order.paymentStatus))
+          throw new ConflictException('Only paid orders can be refunded.');
+        const alreadyRefunded = order.refunds.reduce((sum, r) => sum + r.amountPaise, 0);
+        if (alreadyRefunded + parsed.data.amountPaise > order.totalPaise)
+          throw new BadRequestException('Refund amount exceeds remaining paid order total.');
+        const method = parsed.data.method ?? order.paymentMethod;
+        const refundRecord = await tx.orderRefund.create({
+          data: {
+            orderId: id,
+            amountPaise: parsed.data.amountPaise,
+            reason: parsed.data.reason,
+            method,
+            restockItems: parsed.data.restockItems,
+            processedById: actor.sub,
+          },
+        });
+        const totalRefunded = alreadyRefunded + parsed.data.amountPaise;
+        if (totalRefunded >= order.totalPaise) {
+          await tx.order.update({
+            where: { id },
+            data: { paymentStatus: 'REFUNDED', status: 'CANCELLED' },
+          });
+          if (parsed.data.restockItems && order.status !== 'CANCELLED') {
+            for (const item of order.items) {
+              await tx.product.update({
+                where: { id: item.productId },
+                data: { stockQty: { increment: item.quantity } },
+              });
+              await tx.stockMovement.create({
+                data: {
+                  productId: item.productId,
+                  quantity: item.quantity,
+                  reason: `ORDER_REFUND:${actor.sub}`,
+                  referenceId: refundRecord.id,
+                },
+              });
+            }
+          }
+        }
+        await tx.orderEvent.create({
+          data: {
+            orderId: id,
+            actorId: actor.sub,
+            status: totalRefunded >= order.totalPaise ? 'CANCELLED' : order.status,
+            note: `Refund of ₹${(parsed.data.amountPaise / 100).toFixed(2)} recorded: ${parsed.data.reason}`,
+          },
+        });
+        return refundRecord;
+      },
+      { isolationLevel: 'Serializable' },
+    );
   }
 }

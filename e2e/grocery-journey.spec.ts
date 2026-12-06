@@ -6,6 +6,7 @@ const runId = `${Date.now()}${process.pid}`;
 const productName = `Browser Test Grocery ${runId}`;
 const categorySlug = `browser-test-${runId}`;
 const sku = `E2E-${runId}`;
+const supplierName = `E2E Supplier ${runId}`;
 const email = `browser-${runId}@example.invalid`;
 const phone = `+91${String(Date.now()).slice(-10)}`;
 let originalSettings: {
@@ -44,6 +45,18 @@ test.afterAll(async () => {
       create: { id: 1, ...originalSettings },
     });
   else await prisma.storeSettings.deleteMany({ where: { id: 1 } });
+  const supplier = await prisma.supplier.findFirst({ where: { name: supplierName } });
+  if (supplier) {
+    const purchaseIds = (
+      await prisma.purchaseOrder.findMany({
+        where: { supplierId: supplier.id },
+        select: { id: true },
+      })
+    ).map((row) => row.id);
+    await prisma.purchaseReceipt.deleteMany({ where: { purchaseOrderId: { in: purchaseIds } } });
+    await prisma.purchaseOrder.deleteMany({ where: { id: { in: purchaseIds } } });
+    await prisma.supplier.delete({ where: { id: supplier.id } });
+  }
   const customer = await prisma.user.findUnique({ where: { email } });
   if (customer) {
     await prisma.order.deleteMany({ where: { userId: customer.id } });
@@ -115,6 +128,33 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   await inventoryCard.getByRole('button', { name: 'Adjust' }).click();
   await expect(admin.getByRole('status')).toContainText('stock adjustment saved');
 
+  await admin.goto('http://localhost:3001/purchases');
+  await admin.getByLabel('Supplier name').fill(supplierName);
+  await admin.getByRole('button', { name: 'Save supplier' }).click();
+  await expect(admin.getByRole('status')).toContainText('Supplier saved');
+  await admin.getByLabel('Supplier', { exact: true }).selectOption({ label: supplierName });
+  await admin.getByLabel('Product').selectOption({ label: `${productName} · ${sku}` });
+  await admin.getByLabel('Ordered quantity').fill('3');
+  await admin.getByRole('button', { name: 'Create order' }).click();
+  const purchaseCard = admin
+    .locator('.admin-product')
+    .filter({ hasText: 'PO-' })
+    .filter({ hasText: productName });
+  await expect(purchaseCard).toContainText('received 0/3');
+  await purchaseCard.getByLabel('Received quantity').fill('1');
+  await purchaseCard.getByLabel('Damaged quantity').fill('0');
+  await purchaseCard.getByLabel('Actual unit cost in paise').fill('95');
+  await purchaseCard.getByRole('button', { name: 'Record receipt' }).click();
+  await expect(purchaseCard).toContainText('received 1/3');
+  await expect(purchaseCard).toContainText('PARTIALLY_RECEIVED');
+  await purchaseCard.getByLabel('Received quantity').fill('2');
+  await purchaseCard.getByLabel('Damaged quantity').fill('1');
+  await purchaseCard.getByLabel('Actual unit cost in paise').fill('99');
+  await purchaseCard.getByRole('button', { name: 'Record receipt' }).click();
+  await expect(purchaseCard).toContainText('received 3/3');
+  await expect(purchaseCard).toContainText('RECEIVED');
+  expect((await prisma.product.findUniqueOrThrow({ where: { sku } })).stockQty).toBe(7);
+
   await page.goto('/register');
   await page.getByLabel('Full name').fill('Browser Test Customer');
   await page.getByLabel('Email').fill(email);
@@ -175,6 +215,6 @@ test('admin and customer can manage stock, buy verified goods, track order, and 
   const posCard = admin.locator('.admin-product').filter({ hasText: productName });
   await posCard.getByRole('button', { name: '+' }).click();
   await admin.getByRole('button', { name: 'Record cash sale' }).click();
-  await expect(admin.getByRole('status')).toContainText('Cash sale recorded');
+  await expect(admin.getByRole('status')).toContainText('Sale recorded');
   await adminContext.close();
 });

@@ -171,7 +171,17 @@ export class OrdersController {
       where: { userId: user.sub },
       include: { items: { include: { product: true } } },
     });
-    if (!cart?.items.length) throw new BadRequestException('Your cart is empty.');
+    if (!cart?.items.length) {
+      const completed = await this.prisma.order.findUnique({
+        where: { idempotencyScope_idempotencyKey: { idempotencyScope, idempotencyKey } },
+        include: { items: true, events: { orderBy: { createdAt: 'asc' } } },
+      });
+      if (completed) {
+        assertSameRequest(completed.idempotencyHash, idempotencyHash);
+        return completed;
+      }
+      throw new BadRequestException('Your cart is empty.');
+    }
     const unavailable = cart.items.find(
       ({ product, quantity }) => !product.isActive || product.isDemo || product.stockQty < quantity,
     );
@@ -251,6 +261,7 @@ export class OrdersController {
       );
     } catch (error) {
       if (
+        error instanceof BadRequestException ||
         error instanceof ConflictException ||
         isSerializationConflict(error) ||
         isUniqueConflict(error)

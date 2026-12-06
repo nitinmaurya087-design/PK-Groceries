@@ -23,6 +23,12 @@ import { AuthGuard } from './auth/auth.guard';
 import { CurrentUser, type AuthUser } from './auth/current-user';
 import { SessionsService } from './auth/sessions.service';
 import { profileSchema, passwordChangeSchema } from '@pk-groceries/shared';
+import {
+  cookieOptions,
+  isAllowedOrigin,
+  refreshCookiePath,
+  securityConfig,
+} from './security-config';
 
 type SessionRequest = {
   get(name: string): string | undefined;
@@ -47,6 +53,7 @@ export class AuthController {
     @Req() request: SessionRequest,
     @Res({ passthrough: true }) response: SessionResponse,
   ): Promise<unknown> {
+    assertBrowserOrigin(request);
     const parsed = registerSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const input = parsed.data;
@@ -81,6 +88,7 @@ export class AuthController {
     @Req() request: SessionRequest,
     @Res({ passthrough: true }) response: SessionResponse,
   ): Promise<unknown> {
+    assertBrowserOrigin(request);
     const parsed = loginSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.flatten());
     const identifier = parsed.data.identifier.toLowerCase();
@@ -132,7 +140,11 @@ export class AuthController {
     @Res({ passthrough: true }) response: SessionResponse,
   ) {
     const cookieToken = readCookie(request.headers.cookie, 'pk_refresh');
-    if (cookieToken && !isAllowedOrigin(request.get('origin')))
+    const browserRequest =
+      Boolean(cookieToken) ||
+      Boolean(request.get('origin')) ||
+      request.get('x-pk-session') === 'cookie';
+    if (browserRequest && !isAllowedOrigin(request.get('origin'), securityConfig))
       throw new ForbiddenException('A valid request origin is required.');
     const supplied =
       typeof body === 'object' &&
@@ -279,32 +291,32 @@ export class AuthController {
   }
 }
 
-function cookieOptions(path = '/api') {
-  return {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax' as const,
-    path,
-  };
-}
-
 const REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60 * 1000;
 function setSessionCookies(
   response: SessionResponse,
   session: { accessToken: string; refreshToken: string },
 ) {
   response.cookie('pk_session', session.accessToken, {
-    ...cookieOptions(),
+    ...cookieOptions(securityConfig),
     maxAge: 10 * 60 * 1000,
   });
   response.cookie('pk_refresh', session.refreshToken, {
-    ...cookieOptions('/api/v1/auth'),
+    ...cookieOptions(securityConfig, refreshCookiePath()),
     maxAge: REFRESH_COOKIE_MAX_AGE,
   });
 }
 function clearSessionCookies(response: SessionResponse) {
-  response.clearCookie('pk_session', cookieOptions());
-  response.clearCookie('pk_refresh', cookieOptions('/api/v1/auth'));
+  response.clearCookie('pk_session', cookieOptions(securityConfig));
+  response.clearCookie('pk_refresh', cookieOptions(securityConfig, refreshCookiePath()));
+}
+
+function assertBrowserOrigin(request: SessionRequest) {
+  if (
+    (request.get('origin') || request.get('x-pk-session') === 'cookie') &&
+    !isAllowedOrigin(request.get('origin'), securityConfig)
+  ) {
+    throw new ForbiddenException('A valid request origin is required.');
+  }
 }
 function readCookie(header: string | undefined, name: string) {
   return header
@@ -313,16 +325,6 @@ function readCookie(header: string | undefined, name: string) {
     .find((part) => part.startsWith(`${name}=`))
     ?.slice(name.length + 1);
 }
-function isAllowedOrigin(origin: string | undefined) {
-  return Boolean(
-    origin &&
-    (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3001')
-      .split(',')
-      .map((value) => value.trim())
-      .includes(origin),
-  );
-}
-
 function isUniqueError(error: unknown): error is { code: 'P2002' } {
   return typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2002';
 }

@@ -5,8 +5,10 @@ import { createHash } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createServer } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import { hash } from 'bcryptjs';
 import { PrismaClient } from '@pk-groceries/database';
+import { pruneExpiredRefreshTokenBatch } from '../src/auth/session-retention';
 
 const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
 let apiProcess: ChildProcess;
@@ -18,6 +20,9 @@ let customerId = '';
 let adminId = '';
 let categoryId = '';
 let productId = '';
+let purchaseProductId = '';
+let supplierId = '';
+let purchaseOrderId = '';
 let orderId = '';
 const extraOrderIds: string[] = [];
 let originalSettings: {
@@ -45,6 +50,7 @@ type ApiBody = {
   status?: string;
   added?: string[];
   items?: Array<{ quantity: number }>;
+  lines?: Array<{ id: string }>;
   line1?: string;
   deliveryEnabled?: boolean;
   removed?: boolean;
@@ -58,7 +64,11 @@ async function request(
 ) {
   const headers = new Headers(init.headers);
   if (init.body) headers.set('Content-Type', 'application/json');
-  if (init.method === 'POST' && (path === '/v1/orders' || path === '/v1/admin/pos/sales')) {
+  headers.set('X-Forwarded-Proto', 'https');
+  if (
+    init.method === 'POST' &&
+    (path === '/v1/orders' || path === '/v1/admin/pos/sales' || path.endsWith('/receive'))
+  ) {
     headers.set('Idempotency-Key', idempotencyKey ?? randomUUID());
   }
   if (token) headers.set('Authorization', `Bearer ${token}`);
@@ -78,14 +88,30 @@ before(async () => {
   await new Promise<void>((resolve) => portProbe.close(() => resolve()));
   base = `http://127.0.0.1:${port}`;
   apiProcess = spawn(process.execPath, ['dist/main.js'], {
-    env: { ...process.env, API_PORT: String(port) },
+    env: {
+      ...process.env,
+      API_PORT: String(port),
+      NODE_ENV: 'production',
+      DATABASE_URL: process.env.DATABASE_URL,
+      CORS_ORIGINS: 'https://shop.example.com,https://admin.example.com',
+      TRUSTED_HOSTS: 'localhost,127.0.0.1',
+      TRUSTED_PROXY_CIDRS: 'loopback',
+      SESSION_COOKIE_SAME_SITE: 'lax',
+    },
     stdio: 'ignore',
   });
   for (let attempt = 0; attempt < 50; attempt++) {
     if (apiProcess.exitCode !== null)
       throw new Error(`API exited during startup (${apiProcess.exitCode}).`);
     try {
-      if ((await fetch(`${base}/api/health/ready`)).ok) break;
+      if (
+        (
+          await fetch(`${base}/api/health/ready`, {
+            headers: { 'X-Forwarded-Proto': 'https' },
+          })
+        ).ok
+      )
+        break;
     } catch {
       /* starting */
     }
@@ -126,6 +152,19 @@ after(async () => {
     await prisma.stockMovement.deleteMany({ where: { productId } });
     await prisma.product.deleteMany({ where: { id: productId } });
   }
+  if (purchaseOrderId) {
+    await prisma.supplierPayment.deleteMany({ where: { purchaseOrderId } });
+    await prisma.purchaseReturn.deleteMany({ where: { purchaseOrderId } });
+    await prisma.purchaseReceipt.deleteMany({ where: { purchaseOrderId } });
+    await prisma.purchaseOrder.deleteMany({ where: { id: purchaseOrderId } });
+  }
+  if (supplierId) await prisma.supplier.deleteMany({ where: { id: supplierId } });
+  if (purchaseProductId) {
+    await prisma.stockMovement.deleteMany({ where: { productId: purchaseProductId } });
+    await prisma.purchaseReceiptLine.deleteMany({ where: { productId: purchaseProductId } });
+    await prisma.purchaseOrderLine.deleteMany({ where: { productId: purchaseProductId } });
+    await prisma.product.deleteMany({ where: { id: purchaseProductId } });
+  }
   if (categoryId) await prisma.category.deleteMany({ where: { id: categoryId } });
   if (customerId) await prisma.user.deleteMany({ where: { id: customerId } });
   if (adminId) await prisma.user.deleteMany({ where: { id: adminId } });
@@ -136,6 +175,7 @@ after(async () => {
 test('API integration: registration, admin authorization, categories, stock, cart, pickup order and cancellation', async () => {
   const registered = await request('/v1/auth/register', {
     method: 'POST',
+    headers: { 'X-Forwarded-For': '203.0.113.44' },
     body: JSON.stringify({
       name: 'API Test Customer',
       email,
@@ -147,6 +187,10 @@ test('API integration: registration, admin authorization, categories, stock, car
   customerToken = registered.body?.accessToken ?? '';
   customerId = registered.body?.user?.id ?? '';
   assert.ok(customerToken);
+  const createdSession = await prisma.authSession.findUniqueOrThrow({
+    where: { id: registered.body?.sessionId },
+  });
+  assert.equal(createdSession.ipAddress, '203.0.113.44', 'only a trusted proxy controls client IP');
   let refreshToken = registered.body?.refreshToken ?? '';
   assert.ok(refreshToken);
   const malformed = await request('/v1/auth/refresh', {
@@ -192,7 +236,11 @@ test('API integration: registration, admin authorization, categories, stock, car
   customerToken = customerLogin.body?.accessToken ?? '';
   const browserLogin = await fetch(`${base}/api/v1/auth/login`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'http://localhost:3000' },
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://shop.example.com',
+      'X-Forwarded-Proto': 'https',
+    },
     body: JSON.stringify({ identifier: email, password: 'test-password-1234' }),
   });
   assert.equal(browserLogin.status, 200);
@@ -202,20 +250,45 @@ test('API integration: registration, admin authorization, categories, stock, car
     undefined,
     'browser login must not expose a bearer token',
   );
+  const evilOriginLogin = await fetch(`${base}/api/v1/auth/login`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://evil.example',
+      'X-Forwarded-Proto': 'https',
+    },
+    body: JSON.stringify({ identifier: email, password: 'test-password-1234' }),
+  });
+  assert.equal(evilOriginLogin.status, 403);
   const sessionCookie = browserLogin.headers.get('set-cookie') ?? '';
   assert.match(sessionCookie, /HttpOnly/i);
   assert.match(sessionCookie, /SameSite=Lax/i);
+  assert.match(sessionCookie, /Secure/i);
+  assert.match(sessionCookie, /Path=\/api(?:;|,)/i);
+  assert.match(sessionCookie, /Path=\/api\/v1\/auth(?:;|,)/i);
+  assert.doesNotMatch(
+    sessionCookie,
+    /Domain=/i,
+    'cookies stay host-only without explicit configuration',
+  );
   const initialAccessCookie = sessionCookie.match(/(?:^|, )pk_session=([^;]+)/)?.[1] ?? '';
   const initialRefreshCookie = sessionCookie.match(/(?:^|, )pk_refresh=([^;]+)/)?.[1] ?? '';
   assert.ok(initialRefreshCookie);
   const csrfRefresh = await fetch(`${base}/api/v1/auth/refresh`, {
     method: 'POST',
-    headers: { Cookie: `pk_refresh=${initialRefreshCookie}` },
+    headers: {
+      Cookie: `pk_refresh=${initialRefreshCookie}`,
+      'X-Forwarded-Proto': 'https',
+    },
   });
   assert.equal(csrfRefresh.status, 403);
   const browserRefresh = await fetch(`${base}/api/v1/auth/refresh`, {
     method: 'POST',
-    headers: { Cookie: `pk_refresh=${initialRefreshCookie}`, Origin: 'http://localhost:3000' },
+    headers: {
+      Cookie: `pk_refresh=${initialRefreshCookie}`,
+      Origin: 'https://shop.example.com',
+      'X-Forwarded-Proto': 'https',
+    },
   });
   assert.equal(browserRefresh.status, 200);
   const browserRefreshBody = (await browserRefresh.json()) as ApiBody;
@@ -227,19 +300,78 @@ test('API integration: registration, admin authorization, categories, stock, car
     .update(decodeURIComponent(initialRefreshCookie))
     .digest('hex');
   assert.ok(await prisma.sessionRefreshToken.findUnique({ where: { tokenHash: refreshHash } }));
-  const me = await fetch(`${base}/api/v1/auth/me`, { headers: { Cookie: cookieValue } });
+  const me = await fetch(`${base}/api/v1/auth/me`, {
+    headers: { Cookie: cookieValue, 'X-Forwarded-Proto': 'https' },
+  });
   assert.equal(me.status, 200);
   const blockedCsrf = await fetch(`${base}/api/v1/auth/logout`, {
     method: 'POST',
-    headers: { Cookie: cookieValue },
+    headers: { Cookie: cookieValue, 'X-Forwarded-Proto': 'https' },
   });
   assert.equal(blockedCsrf.status, 403);
   const logout = await fetch(`${base}/api/v1/auth/logout`, {
     method: 'POST',
-    headers: { Cookie: cookieValue, Origin: 'http://localhost:3000' },
+    headers: {
+      Cookie: cookieValue,
+      Origin: 'https://shop.example.com',
+      'X-Forwarded-Proto': 'https',
+    },
   });
   assert.equal(logout.status, 200);
   assert.match(logout.headers.get('set-cookie') ?? '', /Expires=Thu, 01 Jan 1970/i);
+  const deniedOrigin = await fetch(`${base}/api/v1/auth/refresh`, {
+    method: 'POST',
+    headers: {
+      Cookie: `pk_refresh=${initialRefreshCookie}`,
+      Origin: 'https://evil.example',
+      'X-Forwarded-Proto': 'https',
+    },
+  });
+  assert.equal(deniedOrigin.status, 403);
+  const allowedPreflight = await fetch(`${base}/api/health/live`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://shop.example.com',
+      'Access-Control-Request-Method': 'GET',
+      'X-Forwarded-Proto': 'https',
+    },
+  });
+  assert.equal(
+    allowedPreflight.headers.get('access-control-allow-origin'),
+    'https://shop.example.com',
+  );
+  assert.equal(allowedPreflight.headers.get('access-control-allow-credentials'), 'true');
+  const rejectedPreflight = await fetch(`${base}/api/health/live`, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: 'https://evil.example',
+      'Access-Control-Request-Method': 'GET',
+      'X-Forwarded-Proto': 'https',
+    },
+  });
+  assert.equal(rejectedPreflight.headers.get('access-control-allow-origin'), null);
+  const rejectedHostStatus = await new Promise<number>((resolve, reject) => {
+    const outbound = httpRequest(
+      new URL(`${base}/api/health/live`),
+      {
+        headers: {
+          host: 'evil.example',
+          'x-forwarded-host': 'localhost',
+          'x-forwarded-proto': 'https',
+        },
+      },
+      (incoming) => {
+        incoming.resume();
+        resolve(incoming.statusCode ?? 0);
+      },
+    );
+    outbound.once('error', reject);
+    outbound.end();
+  });
+  assert.equal(rejectedHostStatus, 400);
+  const httpWithoutTrustedProxyScheme = await fetch(`${base}/api/health/live`);
+  assert.equal(httpWithoutTrustedProxyScheme.status, 400);
+  assert.equal((await httpWithoutTrustedProxyScheme.json()).code, 'HTTPS_REQUIRED');
   const invalid = await request('/v1/auth/register', {
     method: 'POST',
     body: JSON.stringify({ name: 'x', email, phone, password: 'x' }),
@@ -295,6 +427,236 @@ test('API integration: registration, admin authorization, categories, stock, car
   );
   assert.equal(product.response.status, 201);
   productId = product.body?.id ?? '';
+  const purchasedProduct = await request(
+    '/v1/admin/products',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        name: `Purchase Test Product ${suffix}`,
+        categoryId,
+        sku: `PUR-${suffix}`,
+        unitLabel: 'each',
+        pricePaise: 500,
+        stockQty: 0,
+        lowStockAt: 1,
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(purchasedProduct.response.status, 201, JSON.stringify(purchasedProduct.body));
+  purchaseProductId = purchasedProduct.body?.id ?? '';
+  const supplier = await request(
+    '/v1/admin/suppliers',
+    {
+      method: 'POST',
+      body: JSON.stringify({ name: `Test Supplier ${suffix}` }),
+    },
+    adminToken,
+  );
+  assert.equal(supplier.response.status, 201, JSON.stringify(supplier.body));
+  supplierId = supplier.body?.id ?? '';
+  const purchase = await request(
+    '/v1/admin/purchases',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        supplierId,
+        lines: [{ productId: purchaseProductId, orderedQuantity: 7 }],
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(purchase.response.status, 201, JSON.stringify(purchase.body));
+  purchaseOrderId = purchase.body?.id ?? '';
+  const purchaseLineId = purchase.body?.lines?.[0]?.id;
+  assert.ok(purchaseLineId);
+  const receiptPayload = {
+    lines: [
+      {
+        purchaseOrderLineId: purchaseLineId,
+        receivedQuantity: 5,
+        damagedQuantity: 1,
+        unitCostPaise: 1234,
+      },
+    ],
+  };
+  const receiptKey = `receipt-${suffix}-key`;
+  const [firstReceipt, concurrentReceipt] = await Promise.all([
+    request(
+      `/v1/admin/purchases/${purchaseOrderId}/receive`,
+      { method: 'POST', body: JSON.stringify(receiptPayload) },
+      adminToken,
+      receiptKey,
+    ),
+    request(
+      `/v1/admin/purchases/${purchaseOrderId}/receive`,
+      { method: 'POST', body: JSON.stringify(receiptPayload) },
+      adminToken,
+      receiptKey,
+    ),
+  ]);
+  assert.equal(firstReceipt.response.status, 201, JSON.stringify(firstReceipt.body));
+  assert.equal(concurrentReceipt.response.status, 201, JSON.stringify(concurrentReceipt.body));
+  const receiptReplay = await request(
+    `/v1/admin/purchases/${purchaseOrderId}/receive`,
+    { method: 'POST', body: JSON.stringify(receiptPayload) },
+    adminToken,
+    receiptKey,
+  );
+  assert.equal(receiptReplay.response.status, 201);
+  assert.equal(
+    (await prisma.product.findUniqueOrThrow({ where: { id: purchaseProductId } })).stockQty,
+    4,
+  );
+  const purchaseLine = await prisma.purchaseOrderLine.findFirstOrThrow({
+    where: { purchaseOrderId },
+  });
+  assert.equal(purchaseLine.receivedQuantity, 5);
+  assert.equal(purchaseLine.lastUnitCostPaise, 1234);
+  const overReceipt = await request(
+    `/v1/admin/purchases/${purchaseOrderId}/receive`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        lines: [{ purchaseOrderLineId: purchaseLineId, receivedQuantity: 3, unitCostPaise: 1234 }],
+      }),
+    },
+    adminToken,
+    `over-${suffix}-key`,
+  );
+  assert.equal(overReceipt.response.status, 400);
+  const receiptConflict = await request(
+    `/v1/admin/purchases/${purchaseOrderId}/receive`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        lines: [{ purchaseOrderLineId: purchaseLineId, receivedQuantity: 1, unitCostPaise: 1234 }],
+      }),
+    },
+    adminToken,
+    receiptKey,
+  );
+  assert.equal(receiptConflict.response.status, 409);
+
+  const customerSupplierDenied = await request('/v1/admin/suppliers', {}, customerToken);
+  assert.equal(customerSupplierDenied.response.status, 403);
+
+  const updatedSupplier = await request(
+    `/v1/admin/suppliers/${supplierId}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ phone: '+919999888877', notes: 'Updated supplier notes' }),
+    },
+    adminToken,
+  );
+  assert.equal(updatedSupplier.response.status, 200);
+  const supplierDetail = await request(`/v1/admin/suppliers/${supplierId}`, {}, adminToken);
+  assert.equal(supplierDetail.response.status, 200);
+  assert.equal(supplierDetail.body?.phone, '+919999888877');
+
+  const purchaseDetail = await request(`/v1/admin/purchases/${purchaseOrderId}`, {}, adminToken);
+  assert.equal(purchaseDetail.response.status, 200);
+  assert.equal(purchaseDetail.body?.movements?.length, 1);
+
+  const partialEditDenied = await request(
+    `/v1/admin/purchases/${purchaseOrderId}`,
+    { method: 'PATCH', body: JSON.stringify({ notes: 'Should fail' }) },
+    adminToken,
+  );
+  assert.equal(partialEditDenied.response.status, 400);
+
+  const openPo = await request(
+    '/v1/admin/purchases',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        supplierId,
+        lines: [{ productId: purchaseProductId, orderedQuantity: 2 }],
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(openPo.response.status, 201);
+  const openPoId = openPo.body?.id ?? '';
+  const editedOpenPo = await request(
+    `/v1/admin/purchases/${openPoId}`,
+    { method: 'PATCH', body: JSON.stringify({ notes: 'Edited while open' }) },
+    adminToken,
+  );
+  assert.equal(editedOpenPo.response.status, 200);
+  const cancelledPo = await request(
+    `/v1/admin/purchases/${openPoId}/cancel`,
+    { method: 'POST' },
+    adminToken,
+  );
+  assert.equal(cancelledPo.response.status, 201);
+  assert.equal(cancelledPo.body?.status, 'CANCELLED');
+  await prisma.purchaseOrder.deleteMany({ where: { id: openPoId } });
+
+  const movementsRes = await request('/v1/admin/inventory/movements', {}, adminToken);
+  assert.equal(movementsRes.response.status, 200);
+  assert.ok(
+    Array.isArray(movementsRes.body) &&
+      movementsRes.body.some(
+        (m: { productId?: string; reason?: string }) =>
+          m.productId === purchaseProductId && m.reason === 'PURCHASE_RECEIPT',
+      ),
+  );
+
+  const valuationRes = await request('/v1/admin/inventory/valuation', {}, adminToken);
+  assert.equal(valuationRes.response.status, 200);
+  const valuedItem = valuationRes.body?.items?.find(
+    (item: { id?: string }) => item.id === purchaseProductId,
+  );
+  assert.equal(valuedItem?.lastUnitCostPaise, 1234);
+  assert.equal(valuedItem?.valuationPaise, 4 * 1234);
+
+  const purchaseReturn = await request(
+    `/v1/admin/purchases/${purchaseOrderId}/returns`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        reason: 'Damaged batch return',
+        lines: [
+          {
+            purchaseOrderLineId: purchaseLineId,
+            quantity: 1,
+            unitCostPaise: 1234,
+            deductFromStock: true,
+          },
+        ],
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(purchaseReturn.response.status, 201, JSON.stringify(purchaseReturn.body));
+  assert.equal(
+    (await prisma.product.findUniqueOrThrow({ where: { id: purchaseProductId } })).stockQty,
+    3,
+  );
+
+  const supplierPayment = await request(
+    `/v1/admin/suppliers/${supplierId}/payments`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        purchaseOrderId,
+        amountPaise: 2000,
+        method: 'UPI',
+        reference: `UTR-${suffix}`,
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(supplierPayment.response.status, 201, JSON.stringify(supplierPayment.body));
+
+  const supplierReports = await request('/v1/admin/suppliers/reports', {}, adminToken);
+  assert.equal(supplierReports.response.status, 200);
+  const supplierReport = supplierReports.body?.find((r: { id?: string }) => r.id === supplierId);
+  assert.equal(supplierReport?.totalReceivedPaise, 5 * 1234);
+  assert.equal(supplierReport?.totalReturnedPaise, 1234);
+  assert.equal(supplierReport?.totalPaidPaise, 2000);
+  assert.equal(supplierReport?.outstandingBalancePaise, 5 * 1234 - 1234 - 2000);
   await request(
     `/v1/admin/products/${productId}`,
     { method: 'PATCH', body: JSON.stringify({ isDemo: true }) },
@@ -593,6 +955,92 @@ test('API integration: registration, admin authorization, categories, stock, car
     (await request('/v1/cart', {}, expiredLogin.body?.accessToken)).response.status,
     401,
   );
+  const retentionNow = new Date();
+  const longExpiredAt = new Date(retentionNow.getTime() - 91 * 24 * 60 * 60 * 1000);
+  const recentExpiredAt = new Date(retentionNow.getTime() - 24 * 60 * 60 * 1000);
+  const oldSessionId = randomUUID();
+  const recentSessionId = randomUUID();
+  const activeSessionId = randomUUID();
+  const oldRefresh = `old-${randomUUID()}`;
+  const recentRefresh = `recent-${randomUUID()}`;
+  const activeRefresh = `active-${randomUUID()}`;
+  await prisma.authSession.createMany({
+    data: [
+      {
+        id: oldSessionId,
+        familyId: randomUUID(),
+        userId: customerId,
+        createdAt: longExpiredAt,
+        lastUsedAt: longExpiredAt,
+        expiresAt: longExpiredAt,
+      },
+      {
+        id: recentSessionId,
+        familyId: randomUUID(),
+        userId: customerId,
+        createdAt: recentExpiredAt,
+        lastUsedAt: recentExpiredAt,
+        expiresAt: recentExpiredAt,
+      },
+      {
+        id: activeSessionId,
+        familyId: randomUUID(),
+        userId: customerId,
+        expiresAt: new Date(retentionNow.getTime() + 24 * 60 * 60 * 1000),
+      },
+    ],
+  });
+  await prisma.sessionRefreshToken.createMany({
+    data: [
+      {
+        tokenHash: createHash('sha256').update(oldRefresh).digest('hex'),
+        sessionId: oldSessionId,
+        familyId: randomUUID(),
+        expiresAt: longExpiredAt,
+      },
+      {
+        tokenHash: createHash('sha256').update(recentRefresh).digest('hex'),
+        sessionId: recentSessionId,
+        familyId: randomUUID(),
+        expiresAt: recentExpiredAt,
+      },
+      {
+        tokenHash: createHash('sha256').update(activeRefresh).digest('hex'),
+        sessionId: activeSessionId,
+        familyId: randomUUID(),
+        expiresAt: new Date(retentionNow.getTime() + 24 * 60 * 60 * 1000),
+      },
+    ],
+  });
+  const pruned = await pruneExpiredRefreshTokenBatch(
+    prisma,
+    retentionNow,
+    90 * 24 * 60 * 60 * 1000,
+    10,
+  );
+  assert.equal(pruned, 1);
+  assert.ok(
+    await prisma.authSession.findUnique({ where: { id: oldSessionId } }),
+    'session audit is retained',
+  );
+  assert.equal(
+    await prisma.sessionRefreshToken.findUnique({
+      where: { tokenHash: createHash('sha256').update(oldRefresh).digest('hex') },
+    }),
+    null,
+  );
+  assert.ok(
+    await prisma.sessionRefreshToken.findUnique({
+      where: { tokenHash: createHash('sha256').update(recentRefresh).digest('hex') },
+    }),
+    'recently expired token history remains within retention',
+  );
+  assert.ok(
+    await prisma.sessionRefreshToken.findUnique({
+      where: { tokenHash: createHash('sha256').update(activeRefresh).digest('hex') },
+    }),
+    'active session tokens are never pruned',
+  );
   const sessions = await request('/v1/auth/sessions', {}, customerToken);
   assert.ok(sessions.response.status === 200);
   const revokeExtra = await request(
@@ -652,4 +1100,153 @@ test('API integration: registration, admin authorization, categories, stock, car
     posKey,
   );
   assert.equal(changedPos.response.status, 409);
+
+  const concurrentPosKey = randomUUID();
+  const concurrentPosBody = { items: [{ productId, quantity: 1 }] };
+  const concurrentPosSales = await Promise.all([
+    request(
+      '/v1/admin/pos/sales',
+      { method: 'POST', body: JSON.stringify(concurrentPosBody) },
+      adminToken,
+      concurrentPosKey,
+    ),
+    request(
+      '/v1/admin/pos/sales',
+      { method: 'POST', body: JSON.stringify(concurrentPosBody) },
+      adminToken,
+      concurrentPosKey,
+    ),
+  ]);
+  assert.ok(
+    concurrentPosSales.every((result) => result.response.status === 201),
+    JSON.stringify(concurrentPosSales.map((r) => ({ status: r.response.status, body: r.body }))),
+  );
+  assert.equal(concurrentPosSales[0].body?.id, concurrentPosSales[1].body?.id);
+  if (concurrentPosSales[0].body?.id) extraOrderIds.push(concurrentPosSales[0].body.id);
+  assert.equal(
+    (await prisma.product.findUniqueOrThrow({ where: { id: productId } })).stockQty,
+    stockAfterPos - 1,
+  );
+
+  // POS product search, shift open/close, receipt, and refund
+  const posSearch = await request(
+    `/v1/admin/pos/products?q=${encodeURIComponent(`IT-${suffix}`)}`,
+    {},
+    adminToken,
+  );
+  assert.equal(posSearch.response.status, 200);
+  assert.ok(
+    Array.isArray(posSearch.body) &&
+      posSearch.body.some((p: { id?: string }) => p.id === productId),
+  );
+
+  const openedShift = await request(
+    '/v1/admin/pos/shifts/open',
+    { method: 'POST', body: JSON.stringify({ openingCashPaise: 50000 }) },
+    adminToken,
+  );
+  assert.equal(openedShift.response.status, 201);
+  const closedShift = await request(
+    '/v1/admin/pos/shifts/close',
+    { method: 'POST', body: JSON.stringify({ closingCashPaise: 50000 }) },
+    adminToken,
+  );
+  assert.equal(closedShift.response.status, 201);
+  assert.equal(closedShift.body?.status, 'CLOSED');
+  await prisma.posShift.deleteMany({ where: { id: openedShift.body?.id } });
+
+  const posReceipt = await request(
+    `/v1/admin/pos/sales/${posSale.body?.id}/receipt`,
+    {},
+    adminToken,
+  );
+  assert.equal(posReceipt.response.status, 200);
+  assert.equal(posReceipt.body?.orderNumber, posSale.body?.orderNumber);
+
+  const stockBeforeRefund = (await prisma.product.findUniqueOrThrow({ where: { id: productId } }))
+    .stockQty;
+  const refundedPos = await request(
+    `/v1/admin/orders/${posSale.body?.id}/refund`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        amountPaise: posSale.body?.totalPaise,
+        reason: 'Customer returned item',
+        restockItems: true,
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(refundedPos.response.status, 201, JSON.stringify(refundedPos.body));
+  assert.equal(
+    (await prisma.product.findUniqueOrThrow({ where: { id: productId } })).stockQty,
+    stockBeforeRefund + 1,
+  );
+
+  // CRM: loyalty & support tickets
+  const crmCustomers = await request('/v1/admin/crm/customers', {}, adminToken);
+  assert.equal(crmCustomers.response.status, 200);
+  assert.ok(
+    Array.isArray(crmCustomers.body) &&
+      crmCustomers.body.some((c: { id?: string }) => c.id === customerId),
+  );
+
+  const loyaltyAward = await request(
+    `/v1/admin/crm/customers/${customerId}/loyalty`,
+    { method: 'POST', body: JSON.stringify({ points: 25, reason: 'Welcome bonus' }) },
+    adminToken,
+  );
+  assert.equal(loyaltyAward.response.status, 201);
+  await prisma.loyaltyTransaction.deleteMany({ where: { userId: customerId } });
+
+  const adminLoginForTicket = await request('/v1/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ identifier: email, password: 'changed-test-password-1234' }),
+  });
+  const freshCustomerToken = adminLoginForTicket.body?.accessToken ?? '';
+  const ticket = await request(
+    '/v1/crm/tickets',
+    {
+      method: 'POST',
+      body: JSON.stringify({ subject: 'Order question', message: 'Where is my pickup?' }),
+    },
+    freshCustomerToken,
+  );
+  assert.equal(ticket.response.status, 201);
+  const updatedTicket = await request(
+    `/v1/admin/crm/tickets/${ticket.body?.id}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'RESOLVED', staffNotes: 'Ready at counter' }),
+    },
+    adminToken,
+  );
+  assert.equal(updatedTicket.response.status, 200);
+  assert.equal(updatedTicket.body?.status, 'RESOLVED');
+  await prisma.supportTicket.deleteMany({ where: { id: ticket.body?.id } });
+
+  // Coupons: create and validate
+  const couponCode = `SAVE${suffix.slice(-6).toUpperCase()}`;
+  const createdCoupon = await request(
+    '/v1/admin/coupons',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        code: couponCode,
+        discountType: 'PERCENT',
+        discountValue: 10,
+        minOrderPaise: 1000,
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(createdCoupon.response.status, 201);
+  const validatedCoupon = await request(
+    '/v1/coupons/validate',
+    { method: 'POST', body: JSON.stringify({ code: couponCode, subtotalPaise: 5000 }) },
+    freshCustomerToken,
+  );
+  assert.equal(validatedCoupon.response.status, 200);
+  assert.equal(validatedCoupon.body?.discountPaise, 500);
+  await prisma.coupon.deleteMany({ where: { id: createdCoupon.body?.id } });
 });

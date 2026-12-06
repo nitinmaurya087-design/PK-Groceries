@@ -106,6 +106,7 @@ export const setCartItemSchema = z.object({
 });
 export const posSaleSchema = z.object({
   items: z.array(addCartItemSchema).min(1).max(50),
+  paymentMethod: z.enum(['CASH_AT_POS', 'UPI_MANUAL']).optional(),
   notes: z.string().trim().max(500).optional(),
 });
 export const createOrderSchema = z

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { apiRequest, getToken } from '../lib/api';
+import { clearPendingCheckoutKey, getPendingCheckoutKey } from '../lib/checkout-idempotency';
 type Address = {
   id: string;
   label: string;
@@ -16,7 +17,7 @@ type Cart = {
   items: Array<{
     id: string;
     quantity: number;
-    product: { name: string; pricePaise: number; stockQty: number; isDemo: boolean };
+    product: { id: string; name: string; pricePaise: number; stockQty: number; isDemo: boolean };
   }>;
 };
 type Config = {
@@ -36,7 +37,6 @@ export default function CheckoutScreen() {
   const [addressId, setAddressId] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const requestKey = useRef<{ fingerprint: string; key: string } | null>(null);
   useEffect(() => {
     void getToken().then(async (token) => {
       if (!token) {
@@ -95,22 +95,23 @@ export default function CheckoutScreen() {
         fulfilment === 'PICKUP'
           ? { paymentMethod: 'PAY_AT_STORE' as const }
           : { paymentMethod: 'CASH_ON_DELIVERY' as const, addressId };
-      const fingerprint = JSON.stringify(payload);
-      if (requestKey.current?.fingerprint !== fingerprint) {
-        requestKey.current = {
-          fingerprint,
-          key: `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        };
-      }
+      const idempotencyKey = await getPendingCheckoutKey({
+        ...payload,
+        items:
+          cart?.items
+            .map(({ product, quantity }) => ({ productId: product.id, quantity }))
+            .sort((left, right) => left.productId.localeCompare(right.productId)) ?? [],
+      });
       const order = await apiRequest<{ id: string }>(
         '/v1/orders',
         {
           method: 'POST',
-          headers: { 'Idempotency-Key': requestKey.current.key },
+          headers: { 'Idempotency-Key': idempotencyKey },
           body: JSON.stringify(payload),
         },
         true,
       );
+      await clearPendingCheckoutKey();
       router.replace(`/orders/${order.id}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Order could not be placed.');
