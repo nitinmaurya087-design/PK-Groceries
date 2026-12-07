@@ -1,8 +1,8 @@
 'use client';
 
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { adminRequest } from '@/lib/api';
+import { AdminShell } from '@/components/AdminShell';
 
 type Supplier = {
   id: string;
@@ -424,487 +424,466 @@ export default function PurchasesPage() {
   const activeSuppliers = suppliers.filter((s) => s.isActive);
 
   return (
-    <div className="shell">
-      <aside className="side">
-        <div className="brand">
-          <span className="mark">PK</span> PK Groceries
-        </div>
-        <nav>
-          <Link href="/dashboard">Overview</Link>
-          <Link href="/products">Products & categories</Link>
-          <Link href="/inventory">Inventory</Link>
-          <Link className="active" href="/purchases">
-            Suppliers & purchases
-          </Link>
-          <Link href="/orders">Orders</Link>
-          <Link href="/pos">Point of sale</Link>
-          <Link href="/reports">Sales reports</Link>
-          <Link href="/settings">Delivery settings</Link>
-        </nav>
-      </aside>
-      <main className="main">
-        <header className="top">
-          <h1>Suppliers & purchases</h1>
-          <span className="tag">Stock receiving</span>
-        </header>
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
-        )}
-        {notice && <p role="status">{notice}</p>}
-        {loading ? (
+    <AdminShell
+      active="/purchases"
+      title="Suppliers & purchases"
+      subtitle="Supplier directory, purchase orders, goods receiving, payments, and returns"
+      breadcrumbs={[{ label: 'Suppliers & purchases' }]}
+      actions={<span className="tag">Stock receiving</span>}
+    >
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {loading ? (
+        <section className="panel">
+          <p>Loading suppliers and purchase orders…</p>
+        </section>
+      ) : (
+        <>
           <section className="panel">
-            <p>Loading suppliers and purchase orders…</p>
-          </section>
-        ) : (
-          <>
-            <section className="panel">
-              <h2>Add supplier</h2>
-              <p className="hint">Enter real supplier details provided by the store.</p>
-              <form className="stock-form" onSubmit={createSupplier}>
-                <input
-                  aria-label="Supplier name"
-                  required
-                  minLength={2}
-                  maxLength={120}
-                  value={supplierName}
-                  onChange={(e) => setSupplierName(e.target.value)}
-                  placeholder="Supplier name"
-                />
-                <input
-                  aria-label="Supplier phone"
-                  maxLength={30}
-                  value={supplierPhone}
-                  onChange={(e) => setSupplierPhone(e.target.value)}
-                  placeholder="Phone (optional)"
-                />
-                <input
-                  aria-label="Supplier email"
-                  type="email"
-                  maxLength={254}
-                  value={supplierEmail}
-                  onChange={(e) => setSupplierEmail(e.target.value)}
-                  placeholder="Email (optional)"
-                />
-                <input
-                  aria-label="Supplier notes"
-                  maxLength={1000}
-                  value={supplierNotes}
-                  onChange={(e) => setSupplierNotes(e.target.value)}
-                  placeholder="Notes (optional)"
-                />
-                <button disabled={busy}>Save supplier</button>
-              </form>
-              {suppliers.length === 0 ? (
-                <p>No suppliers recorded yet.</p>
-              ) : (
-                suppliers.map((s) => (
-                  <article className="admin-product" key={s.id}>
-                    <div>
-                      <strong>
-                        {s.name} · {s.isActive ? 'Active' : 'Inactive'}
-                      </strong>
-                      <small>
-                        {s.phone ? `Phone: ${s.phone} · ` : ''}
-                        {s.email ? `Email: ${s.email} · ` : ''}
-                        Orders: {s._count?.purchases ?? 0}
-                        {s.notes ? ` · ${s.notes}` : ''}
-                      </small>
-                      {editingSupplierId === s.id && (
-                        <form className="stock-form" onSubmit={(e) => saveSupplierEdit(e, s.id)}>
-                          <input
-                            aria-label="Edit supplier name"
-                            required
-                            minLength={2}
-                            maxLength={120}
-                            value={editSupplierName}
-                            onChange={(e) => setEditSupplierName(e.target.value)}
-                          />
-                          <input
-                            aria-label="Edit supplier phone"
-                            maxLength={30}
-                            value={editSupplierPhone}
-                            onChange={(e) => setEditSupplierPhone(e.target.value)}
-                            placeholder="Phone"
-                          />
-                          <input
-                            aria-label="Edit supplier email"
-                            type="email"
-                            maxLength={254}
-                            value={editSupplierEmail}
-                            onChange={(e) => setEditSupplierEmail(e.target.value)}
-                            placeholder="Email"
-                          />
-                          <input
-                            aria-label="Edit supplier notes"
-                            maxLength={1000}
-                            value={editSupplierNotes}
-                            onChange={(e) => setEditSupplierNotes(e.target.value)}
-                            placeholder="Notes"
-                          />
-                          <button disabled={busy}>Update supplier</button>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => setEditingSupplierId(null)}
-                          >
-                            Cancel
-                          </button>
-                        </form>
-                      )}
-                    </div>
-                    <div className="stock-form">
-                      <button type="button" disabled={busy} onClick={() => startEditSupplier(s)}>
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => viewSupplierDetails(s.id)}
-                      >
-                        Details
-                      </button>
-                      <button type="button" disabled={busy} onClick={() => toggleSupplierActive(s)}>
-                        {s.isActive ? 'Deactivate' : 'Activate'}
-                      </button>
-                    </div>
-                  </article>
-                ))
-              )}
-              {selectedSupplier && (
-                <div className="panel">
-                  <h3>Supplier details: {selectedSupplier.name}</h3>
-                  <p>
-                    Status: {selectedSupplier.isActive ? 'Active' : 'Inactive'} · Phone:{' '}
-                    {selectedSupplier.phone || '—'} · Email: {selectedSupplier.email || '—'}
-                  </p>
-                  {selectedSupplier.notes && <p>Notes: {selectedSupplier.notes}</p>}
-                  <p>Purchase orders: {selectedSupplier.purchases.length}</p>
-                  <button type="button" onClick={() => setSelectedSupplier(null)}>
-                    Close details
-                  </button>
-                </div>
-              )}
-            </section>
-
-            <section className="panel">
-              <h2>Create purchase order</h2>
-              <p className="hint">
-                Only verified products can be ordered. Record unit cost from the supplier receipt.
-              </p>
-              {activeSuppliers.length === 0 || products.length === 0 ? (
-                <p>Add an active supplier and verified products before creating a purchase.</p>
-              ) : (
-                <form onSubmit={createPurchase}>
-                  <div className="stock-form">
-                    <select
-                      aria-label="Supplier"
-                      value={supplierId}
-                      onChange={(e) => setSupplierId(e.target.value)}
-                    >
-                      {activeSuppliers.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      aria-label="Purchase order notes"
-                      maxLength={1000}
-                      value={orderNotes}
-                      onChange={(e) => setOrderNotes(e.target.value)}
-                      placeholder="Order notes (optional)"
-                    />
-                  </div>
-                  {draftLines.map((line, index) => (
-                    <div className="stock-form" key={index}>
-                      <select
-                        aria-label="Product"
-                        value={line.productId}
-                        onChange={(e) => {
-                          const next = [...draftLines];
-                          next[index] = { ...line, productId: e.target.value };
-                          setDraftLines(next);
-                        }}
-                      >
-                        {products.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name} · {p.sku}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        aria-label="Ordered quantity"
-                        type="number"
-                        min="1"
-                        max="100000"
-                        required
-                        value={line.orderedQuantity}
-                        onChange={(e) => {
-                          const next = [...draftLines];
-                          next[index] = { ...line, orderedQuantity: e.target.value };
-                          setDraftLines(next);
-                        }}
-                        placeholder="Quantity"
-                      />
-                      {draftLines.length > 1 && (
-                        <button type="button" onClick={() => removeDraftLine(index)}>
-                          Remove line
+            <h2>Add supplier</h2>
+            <p className="hint">Enter real supplier details provided by the store.</p>
+            <form className="stock-form" onSubmit={createSupplier}>
+              <input
+                aria-label="Supplier name"
+                required
+                minLength={2}
+                maxLength={120}
+                value={supplierName}
+                onChange={(e) => setSupplierName(e.target.value)}
+                placeholder="Supplier name"
+              />
+              <input
+                aria-label="Supplier phone"
+                maxLength={30}
+                value={supplierPhone}
+                onChange={(e) => setSupplierPhone(e.target.value)}
+                placeholder="Phone (optional)"
+              />
+              <input
+                aria-label="Supplier email"
+                type="email"
+                maxLength={254}
+                value={supplierEmail}
+                onChange={(e) => setSupplierEmail(e.target.value)}
+                placeholder="Email (optional)"
+              />
+              <input
+                aria-label="Supplier notes"
+                maxLength={1000}
+                value={supplierNotes}
+                onChange={(e) => setSupplierNotes(e.target.value)}
+                placeholder="Notes (optional)"
+              />
+              <button disabled={busy}>Save supplier</button>
+            </form>
+            {suppliers.length === 0 ? (
+              <p>No suppliers recorded yet.</p>
+            ) : (
+              suppliers.map((s) => (
+                <article className="admin-product" key={s.id}>
+                  <div>
+                    <strong>
+                      {s.name} · {s.isActive ? 'Active' : 'Inactive'}
+                    </strong>
+                    <small>
+                      {s.phone ? `Phone: ${s.phone} · ` : ''}
+                      {s.email ? `Email: ${s.email} · ` : ''}
+                      Orders: {s._count?.purchases ?? 0}
+                      {s.notes ? ` · ${s.notes}` : ''}
+                    </small>
+                    {editingSupplierId === s.id && (
+                      <form className="stock-form" onSubmit={(e) => saveSupplierEdit(e, s.id)}>
+                        <input
+                          aria-label="Edit supplier name"
+                          required
+                          minLength={2}
+                          maxLength={120}
+                          value={editSupplierName}
+                          onChange={(e) => setEditSupplierName(e.target.value)}
+                        />
+                        <input
+                          aria-label="Edit supplier phone"
+                          maxLength={30}
+                          value={editSupplierPhone}
+                          onChange={(e) => setEditSupplierPhone(e.target.value)}
+                          placeholder="Phone"
+                        />
+                        <input
+                          aria-label="Edit supplier email"
+                          type="email"
+                          maxLength={254}
+                          value={editSupplierEmail}
+                          onChange={(e) => setEditSupplierEmail(e.target.value)}
+                          placeholder="Email"
+                        />
+                        <input
+                          aria-label="Edit supplier notes"
+                          maxLength={1000}
+                          value={editSupplierNotes}
+                          onChange={(e) => setEditSupplierNotes(e.target.value)}
+                          placeholder="Notes"
+                        />
+                        <button disabled={busy}>Update supplier</button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => setEditingSupplierId(null)}
+                        >
+                          Cancel
                         </button>
-                      )}
-                    </div>
-                  ))}
-                  <div className="stock-form">
-                    <button type="button" disabled={busy} onClick={addDraftLine}>
-                      Add line
-                    </button>
-                    <button disabled={busy}>Create order</button>
+                      </form>
+                    )}
                   </div>
-                </form>
-              )}
-            </section>
-
-            <section className="panel">
-              <h2>Purchase orders</h2>
-              <div className="stock-form">
-                <label htmlFor="po-status-filter">Filter status</label>
-                <select
-                  id="po-status-filter"
-                  value={statusFilter}
-                  onChange={async (e) => {
-                    const next = e.target.value;
-                    setStatusFilter(next);
-                    await load(next);
-                  }}
-                >
-                  <option value="ALL">All</option>
-                  <option value="OPEN">Open</option>
-                  <option value="PARTIALLY_RECEIVED">Partially received</option>
-                  <option value="RECEIVED">Received</option>
-                  <option value="CANCELLED">Cancelled</option>
-                </select>
+                  <div className="stock-form">
+                    <button type="button" disabled={busy} onClick={() => startEditSupplier(s)}>
+                      Edit
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => viewSupplierDetails(s.id)}>
+                      Details
+                    </button>
+                    <button type="button" disabled={busy} onClick={() => toggleSupplierActive(s)}>
+                      {s.isActive ? 'Deactivate' : 'Activate'}
+                    </button>
+                  </div>
+                </article>
+              ))
+            )}
+            {selectedSupplier && (
+              <div className="panel">
+                <h3>Supplier details: {selectedSupplier.name}</h3>
+                <p>
+                  Status: {selectedSupplier.isActive ? 'Active' : 'Inactive'} · Phone:{' '}
+                  {selectedSupplier.phone || '—'} · Email: {selectedSupplier.email || '—'}
+                </p>
+                {selectedSupplier.notes && <p>Notes: {selectedSupplier.notes}</p>}
+                <p>Purchase orders: {selectedSupplier.purchases.length}</p>
+                <button type="button" onClick={() => setSelectedSupplier(null)}>
+                  Close details
+                </button>
               </div>
-              {purchases.length === 0 ? (
-                <p>No purchase orders recorded.</p>
-              ) : (
-                purchases.map((purchase) => (
-                  <article className="admin-product" key={purchase.id}>
-                    <div>
-                      <strong>
-                        {purchase.reference} · {purchase.supplier.name} · {purchase.status}
-                      </strong>
-                      {purchase.notes && <small>Notes: {purchase.notes}</small>}
-                      {purchase.status === 'OPEN' && (
-                        <div className="stock-form">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => cancelPurchase(purchase)}
-                          >
-                            Cancel order
-                          </button>
-                        </div>
-                      )}
-                      {purchase.lines.map((line) => (
-                        <div key={line.id}>
-                          <small>
-                            {line.product.name} ({line.product.sku}) · received{' '}
-                            {line.receivedQuantity}/{line.orderedQuantity}
-                            {line.lastUnitCostPaise !== null
-                              ? ` · last cost ${formatInr(line.lastUnitCostPaise)} (${line.lastUnitCostPaise} paise)`
-                              : ''}
-                          </small>
-                          {line.receivedQuantity < line.orderedQuantity &&
-                            purchase.status !== 'CANCELLED' && (
-                              <form
-                                className="stock-form"
-                                onSubmit={(event) => receive(event, purchase, line)}
-                                onChange={() => resetLineReceiptKey(line.id)}
-                              >
-                                <input
-                                  aria-label="Received quantity"
-                                  name="receivedQuantity"
-                                  type="number"
-                                  min="1"
-                                  max={line.orderedQuantity - line.receivedQuantity}
-                                  required
-                                  placeholder="Received"
-                                />
-                                <input
-                                  aria-label="Damaged quantity"
-                                  name="damagedQuantity"
-                                  type="number"
-                                  min="0"
-                                  defaultValue="0"
-                                  placeholder="Damaged"
-                                />
-                                <input
-                                  aria-label="Actual unit cost in paise"
-                                  name="unitCostPaise"
-                                  type="number"
-                                  min="0"
-                                  required
-                                  placeholder="Actual unit cost (paise)"
-                                />
-                                <button disabled={busy}>Record receipt</button>
-                              </form>
-                            )}
-                          {line.receivedQuantity > 0 && purchase.status !== 'CANCELLED' && (
-                            <form
-                              className="stock-form"
-                              onSubmit={(event) => recordReturn(event, purchase, line)}
-                            >
-                              <input
-                                aria-label="Return quantity"
-                                name="quantity"
-                                type="number"
-                                min="1"
-                                max={line.receivedQuantity}
-                                required
-                                placeholder="Return qty"
-                              />
-                              <input
-                                aria-label="Return unit cost in paise"
-                                name="unitCostPaise"
-                                type="number"
-                                min="0"
-                                defaultValue={line.lastUnitCostPaise ?? 0}
-                                required
-                                placeholder="Cost (paise)"
-                              />
-                              <input
-                                aria-label="Return reason"
-                                name="reason"
-                                minLength={3}
-                                required
-                                placeholder="Return reason"
-                              />
-                              <label>
-                                <input type="checkbox" name="deductFromStock" defaultChecked />{' '}
-                                Deduct sellable stock
-                              </label>
-                              <button disabled={busy}>Record return</button>
-                            </form>
-                          )}
-                        </div>
-                      ))}
-                      {purchase.receipts.length > 0 && (
-                        <div>
-                          <small>
-                            Receipts ({purchase.receipts.length}):{' '}
-                            {purchase.receipts
-                              .map((r) => {
-                                const totalPaise = r.lines.reduce(
-                                  (sum, rl) => sum + rl.receivedQuantity * rl.unitCostPaise,
-                                  0,
-                                );
-                                const accepted = r.lines.reduce(
-                                  (sum, rl) => sum + (rl.receivedQuantity - rl.damagedQuantity),
-                                  0,
-                                );
-                                const damaged = r.lines.reduce(
-                                  (sum, rl) => sum + rl.damagedQuantity,
-                                  0,
-                                );
-                                return `${accepted} accepted / ${damaged} damaged · ${formatInr(totalPaise)}`;
-                              })
-                              .join(' | ')}
-                          </small>
-                        </div>
-                      )}
-                    </div>
-                  </article>
-                ))
-              )}
-            </section>
+            )}
+          </section>
 
-            <section className="panel">
-              <h2>Supplier balances & payments</h2>
-              {suppliers.length > 0 && (
-                <form className="stock-form" onSubmit={recordPayment}>
+          <section className="panel">
+            <h2>Create purchase order</h2>
+            <p className="hint">
+              Only verified products can be ordered. Record unit cost from the supplier receipt.
+            </p>
+            {activeSuppliers.length === 0 || products.length === 0 ? (
+              <p>Add an active supplier and verified products before creating a purchase.</p>
+            ) : (
+              <form onSubmit={createPurchase}>
+                <div className="stock-form">
                   <select
-                    aria-label="Payment supplier"
-                    value={paymentSupplierId}
-                    onChange={(e) => setPaymentSupplierId(e.target.value)}
+                    aria-label="Supplier"
+                    value={supplierId}
+                    onChange={(e) => setSupplierId(e.target.value)}
                   >
-                    {suppliers.map((s) => (
+                    {activeSuppliers.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.name}
                       </option>
                     ))}
                   </select>
                   <input
-                    aria-label="Payment amount in paise"
-                    type="number"
-                    min="1"
-                    required
-                    value={paymentAmountPaise}
-                    onChange={(e) => setPaymentAmountPaise(e.target.value)}
-                    placeholder="Amount (paise)"
+                    aria-label="Purchase order notes"
+                    maxLength={1000}
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                    placeholder="Order notes (optional)"
                   />
-                  <select
-                    aria-label="Payment method"
-                    value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                  >
-                    <option value="BANK_TRANSFER">Bank transfer</option>
-                    <option value="UPI">UPI</option>
-                    <option value="CASH">Cash</option>
-                    <option value="CHEQUE">Cheque</option>
-                    <option value="OTHER">Other</option>
-                  </select>
-                  <input
-                    aria-label="Payment reference"
-                    value={paymentReference}
-                    onChange={(e) => setPaymentReference(e.target.value)}
-                    placeholder="Reference (optional)"
-                  />
-                  <button disabled={busy}>Record payment</button>
-                </form>
-              )}
-              {supplierReports.length === 0 ? (
-                <p>No supplier financial records yet.</p>
-              ) : (
-                supplierReports.map((r) => (
-                  <article className="admin-product" key={r.id}>
-                    <div>
-                      <strong>
-                        {r.name} · Outstanding {formatInr(r.outstandingBalancePaise)}
-                      </strong>
-                      <small>
-                        POs: {r.purchaseCount} · Received: {formatInr(r.totalReceivedPaise)} ·
-                        Returned: {formatInr(r.totalReturnedPaise)} · Paid:{' '}
-                        {formatInr(r.totalPaidPaise)}
-                      </small>
-                    </div>
-                  </article>
-                ))
-              )}
-            </section>
+                </div>
+                {draftLines.map((line, index) => (
+                  <div className="stock-form" key={index}>
+                    <select
+                      aria-label="Product"
+                      value={line.productId}
+                      onChange={(e) => {
+                        const next = [...draftLines];
+                        next[index] = { ...line, productId: e.target.value };
+                        setDraftLines(next);
+                      }}
+                    >
+                      {products.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} · {p.sku}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      aria-label="Ordered quantity"
+                      type="number"
+                      min="1"
+                      max="100000"
+                      required
+                      value={line.orderedQuantity}
+                      onChange={(e) => {
+                        const next = [...draftLines];
+                        next[index] = { ...line, orderedQuantity: e.target.value };
+                        setDraftLines(next);
+                      }}
+                      placeholder="Quantity"
+                    />
+                    {draftLines.length > 1 && (
+                      <button type="button" onClick={() => removeDraftLine(index)}>
+                        Remove line
+                      </button>
+                    )}
+                  </div>
+                ))}
+                <div className="stock-form">
+                  <button type="button" disabled={busy} onClick={addDraftLine}>
+                    Add line
+                  </button>
+                  <button disabled={busy}>Create order</button>
+                </div>
+              </form>
+            )}
+          </section>
 
-            <section className="panel">
-              <h2>Recent purchase stock movements</h2>
-              {movements.length === 0 ? (
-                <p>No purchase stock movements recorded yet.</p>
-              ) : (
-                movements.map((m) => (
-                  <article className="admin-product" key={m.id}>
-                    <div>
-                      <strong>
-                        {m.product.name} ({m.product.sku}) · +{m.quantity}
-                      </strong>
-                      <small>
-                        {m.reason} · {new Date(m.createdAt).toLocaleString()}
-                      </small>
-                    </div>
-                  </article>
-                ))
-              )}
-            </section>
-          </>
-        )}
-      </main>
-    </div>
+          <section className="panel">
+            <h2>Purchase orders</h2>
+            <div className="stock-form">
+              <label htmlFor="po-status-filter">Filter status</label>
+              <select
+                id="po-status-filter"
+                value={statusFilter}
+                onChange={async (e) => {
+                  const next = e.target.value;
+                  setStatusFilter(next);
+                  await load(next);
+                }}
+              >
+                <option value="ALL">All</option>
+                <option value="OPEN">Open</option>
+                <option value="PARTIALLY_RECEIVED">Partially received</option>
+                <option value="RECEIVED">Received</option>
+                <option value="CANCELLED">Cancelled</option>
+              </select>
+            </div>
+            {purchases.length === 0 ? (
+              <p>No purchase orders recorded.</p>
+            ) : (
+              purchases.map((purchase) => (
+                <article className="admin-product" key={purchase.id}>
+                  <div>
+                    <strong>
+                      {purchase.reference} · {purchase.supplier.name} · {purchase.status}
+                    </strong>
+                    {purchase.notes && <small>Notes: {purchase.notes}</small>}
+                    {purchase.status === 'OPEN' && (
+                      <div className="stock-form">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => cancelPurchase(purchase)}
+                        >
+                          Cancel order
+                        </button>
+                      </div>
+                    )}
+                    {purchase.lines.map((line) => (
+                      <div key={line.id}>
+                        <small>
+                          {line.product.name} ({line.product.sku}) · received{' '}
+                          {line.receivedQuantity}/{line.orderedQuantity}
+                          {line.lastUnitCostPaise !== null
+                            ? ` · last cost ${formatInr(line.lastUnitCostPaise)} (${line.lastUnitCostPaise} paise)`
+                            : ''}
+                        </small>
+                        {line.receivedQuantity < line.orderedQuantity &&
+                          purchase.status !== 'CANCELLED' && (
+                            <form
+                              className="stock-form"
+                              onSubmit={(event) => receive(event, purchase, line)}
+                              onChange={() => resetLineReceiptKey(line.id)}
+                            >
+                              <input
+                                aria-label="Received quantity"
+                                name="receivedQuantity"
+                                type="number"
+                                min="1"
+                                max={line.orderedQuantity - line.receivedQuantity}
+                                required
+                                placeholder="Received"
+                              />
+                              <input
+                                aria-label="Damaged quantity"
+                                name="damagedQuantity"
+                                type="number"
+                                min="0"
+                                defaultValue="0"
+                                placeholder="Damaged"
+                              />
+                              <input
+                                aria-label="Actual unit cost in paise"
+                                name="unitCostPaise"
+                                type="number"
+                                min="0"
+                                required
+                                placeholder="Actual unit cost (paise)"
+                              />
+                              <button disabled={busy}>Record receipt</button>
+                            </form>
+                          )}
+                        {line.receivedQuantity > 0 && purchase.status !== 'CANCELLED' && (
+                          <form
+                            className="stock-form"
+                            onSubmit={(event) => recordReturn(event, purchase, line)}
+                          >
+                            <input
+                              aria-label="Return quantity"
+                              name="quantity"
+                              type="number"
+                              min="1"
+                              max={line.receivedQuantity}
+                              required
+                              placeholder="Return qty"
+                            />
+                            <input
+                              aria-label="Return unit cost in paise"
+                              name="unitCostPaise"
+                              type="number"
+                              min="0"
+                              defaultValue={line.lastUnitCostPaise ?? 0}
+                              required
+                              placeholder="Cost (paise)"
+                            />
+                            <input
+                              aria-label="Return reason"
+                              name="reason"
+                              minLength={3}
+                              required
+                              placeholder="Return reason"
+                            />
+                            <label>
+                              <input type="checkbox" name="deductFromStock" defaultChecked /> Deduct
+                              sellable stock
+                            </label>
+                            <button disabled={busy}>Record return</button>
+                          </form>
+                        )}
+                      </div>
+                    ))}
+                    {purchase.receipts.length > 0 && (
+                      <div>
+                        <small>
+                          Receipts ({purchase.receipts.length}):{' '}
+                          {purchase.receipts
+                            .map((r) => {
+                              const totalPaise = r.lines.reduce(
+                                (sum, rl) => sum + rl.receivedQuantity * rl.unitCostPaise,
+                                0,
+                              );
+                              const accepted = r.lines.reduce(
+                                (sum, rl) => sum + (rl.receivedQuantity - rl.damagedQuantity),
+                                0,
+                              );
+                              const damaged = r.lines.reduce(
+                                (sum, rl) => sum + rl.damagedQuantity,
+                                0,
+                              );
+                              return `${accepted} accepted / ${damaged} damaged · ${formatInr(totalPaise)}`;
+                            })
+                            .join(' | ')}
+                        </small>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              ))
+            )}
+          </section>
+
+          <section className="panel">
+            <h2>Supplier balances & payments</h2>
+            {suppliers.length > 0 && (
+              <form className="stock-form" onSubmit={recordPayment}>
+                <select
+                  aria-label="Payment supplier"
+                  value={paymentSupplierId}
+                  onChange={(e) => setPaymentSupplierId(e.target.value)}
+                >
+                  {suppliers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label="Payment amount in paise"
+                  type="number"
+                  min="1"
+                  required
+                  value={paymentAmountPaise}
+                  onChange={(e) => setPaymentAmountPaise(e.target.value)}
+                  placeholder="Amount (paise)"
+                />
+                <select
+                  aria-label="Payment method"
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                >
+                  <option value="BANK_TRANSFER">Bank transfer</option>
+                  <option value="UPI">UPI</option>
+                  <option value="CASH">Cash</option>
+                  <option value="CHEQUE">Cheque</option>
+                  <option value="OTHER">Other</option>
+                </select>
+                <input
+                  aria-label="Payment reference"
+                  value={paymentReference}
+                  onChange={(e) => setPaymentReference(e.target.value)}
+                  placeholder="Reference (optional)"
+                />
+                <button disabled={busy}>Record payment</button>
+              </form>
+            )}
+            {supplierReports.length === 0 ? (
+              <p>No supplier financial records yet.</p>
+            ) : (
+              supplierReports.map((r) => (
+                <article className="admin-product" key={r.id}>
+                  <div>
+                    <strong>
+                      {r.name} · Outstanding {formatInr(r.outstandingBalancePaise)}
+                    </strong>
+                    <small>
+                      POs: {r.purchaseCount} · Received: {formatInr(r.totalReceivedPaise)} ·
+                      Returned: {formatInr(r.totalReturnedPaise)} · Paid:{' '}
+                      {formatInr(r.totalPaidPaise)}
+                    </small>
+                  </div>
+                </article>
+              ))
+            )}
+          </section>
+
+          <section className="panel">
+            <h2>Recent purchase stock movements</h2>
+            {movements.length === 0 ? (
+              <p>No purchase stock movements recorded yet.</p>
+            ) : (
+              movements.map((m) => (
+                <article className="admin-product" key={m.id}>
+                  <div>
+                    <strong>
+                      {m.product.name} ({m.product.sku}) · +{m.quantity}
+                    </strong>
+                    <small>
+                      {m.reason} · {new Date(m.createdAt).toLocaleString()}
+                    </small>
+                  </div>
+                </article>
+              ))
+            )}
+          </section>
+        </>
+      )}
+    </AdminShell>
   );
 }

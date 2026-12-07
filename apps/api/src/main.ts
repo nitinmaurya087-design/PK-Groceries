@@ -7,7 +7,7 @@ import { ApiExceptionFilter } from './api-exception.filter';
 import { isAllowedHost, securityConfig } from './security-config';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
   app.setGlobalPrefix('api');
   const express = app.getHttpAdapter().getInstance();
   express.set(

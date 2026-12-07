@@ -1311,10 +1311,42 @@ test('API integration: registration, admin authorization, categories, stock, car
   const auditLogs = await request('/v1/admin/audit-logs', {}, adminToken);
   assert.equal(auditLogs.response.status, 200);
 
+  const readinessRes = await request('/v1/admin/config-readiness', {}, adminToken);
+  assert.equal(readinessRes.response.status, 200);
+  assert.ok(Array.isArray(readinessRes.body) && readinessRes.body.length === 11);
+  const customerReadinessRes = await request('/v1/admin/config-readiness', {}, freshCustomerToken);
+  assert.equal(customerReadinessRes.response.status, 403);
+
   const productReport = await request('/v1/admin/reports/products', {}, adminToken);
   assert.equal(productReport.response.status, 200);
   const refundReport = await request('/v1/admin/reports/refunds', {}, adminToken);
   assert.equal(refundReport.response.status, 200);
+
+  // Invoice PDF: admin access, customer isolation, and incomplete GST guard
+  const adminInvoiceRes = await fetch(
+    `${base}/api/v1/admin/orders/${posSale.body?.id}/invoice.pdf`,
+    {
+      headers: { Authorization: `Bearer ${adminToken}`, 'X-Forwarded-Proto': 'https' },
+    },
+  );
+  assert.equal(adminInvoiceRes.status, 200);
+  assert.equal(adminInvoiceRes.headers.get('content-type'), 'application/pdf');
+  const invoiceBytes = await adminInvoiceRes.text();
+  assert.ok(invoiceBytes.startsWith('%PDF-1.4'));
+
+  const gstBlockedRes = await fetch(
+    `${base}/api/v1/admin/orders/${posSale.body?.id}/invoice.pdf?gst=true`,
+    { headers: { Authorization: `Bearer ${adminToken}`, 'X-Forwarded-Proto': 'https' } },
+  );
+  assert.equal(gstBlockedRes.status, 409);
+
+  const crossCustomerInvoiceRes = await fetch(
+    `${base}/api/v1/orders/${posSale.body?.id}/invoice.pdf`,
+    {
+      headers: { Authorization: `Bearer ${freshCustomerToken}`, 'X-Forwarded-Proto': 'https' },
+    },
+  );
+  assert.equal(crossCustomerInvoiceRes.status, 404);
 
   // Catalogue import & duplicate SKU rejection
   const importSku = `IMP-${suffix}`;
@@ -1427,4 +1459,115 @@ test('API integration: registration, admin authorization, categories, stock, car
     await prisma.stockMovement.deleteMany({ where: { productId: importedProdId } });
     await prisma.product.deleteMany({ where: { id: importedProdId } });
   }
+
+  // Free delivery threshold settings save & checkout calculation
+  const freeDeliverySettings = await request(
+    '/v1/store/settings',
+    {
+      method: 'PATCH',
+      body: JSON.stringify({
+        serviceablePincodes: ['227813'],
+        deliveryChargePaise: 3000,
+        minimumOrderPaise: 5000,
+        freeDeliveryAbovePaise: 10000,
+        estimatedDeliveryText: 'Same day 6 AM - 10 PM',
+        pickupEnabled: true,
+        deliveryEnabled: true,
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(freeDeliverySettings.response.status, 200);
+  const checkoutConfigRes = await request('/v1/store/checkout-config');
+  assert.equal(checkoutConfigRes.response.status, 200);
+  assert.equal(checkoutConfigRes.body?.freeDeliveryAbovePaise, 10000);
+
+  // Product variants: create variant, add to cart, checkout, verify variant stock deduction & cancel restock
+  const variantRes = await request(
+    `/v1/admin/products/${productId}/variants`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        name: '500 g',
+        sku: `VAR-${suffix}`,
+        pricePaise: 5500,
+        stockQty: 4,
+      }),
+    },
+    adminToken,
+  );
+  assert.equal(variantRes.response.status, 201, JSON.stringify(variantRes.body));
+  const variantId = variantRes.body?.id ?? '';
+
+  const variantCart = await request(
+    '/v1/cart/items',
+    { method: 'POST', body: JSON.stringify({ productId, variantId, quantity: 2 }) },
+    freshCustomerToken,
+  );
+  assert.equal(variantCart.response.status, 201);
+
+  const variantOrder = await request(
+    '/v1/orders',
+    { method: 'POST', body: JSON.stringify({ paymentMethod: 'PAY_AT_STORE' }) },
+    freshCustomerToken,
+    `var-order-${suffix}`,
+  );
+  assert.equal(variantOrder.response.status, 201, JSON.stringify(variantOrder.body));
+  assert.equal(variantOrder.body?.subtotalPaise, 11000);
+  if (variantOrder.body?.id) extraOrderIds.push(variantOrder.body.id);
+  assert.equal(
+    (await prisma.productVariant.findUniqueOrThrow({ where: { id: variantId } })).stockQty,
+    2,
+  );
+  const cancelledVarOrder = await request(
+    `/v1/orders/${variantOrder.body?.id}/cancel`,
+    { method: 'POST' },
+    freshCustomerToken,
+  );
+  assert.equal(cancelledVarOrder.response.status, 201);
+  assert.equal(
+    (await prisma.productVariant.findUniqueOrThrow({ where: { id: variantId } })).stockQty,
+    4,
+  );
+
+  // Product image upload & retrieval
+  const tinyPngBase64 = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x00,
+  ]).toString('base64');
+  const uploadedImage = await request(
+    `/v1/admin/products/${productId}/images`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ mimeType: 'image/png', base64Data: tinyPngBase64, isPrimary: true }),
+    },
+    adminToken,
+  );
+  assert.equal(uploadedImage.response.status, 201, JSON.stringify(uploadedImage.body));
+  const imageUrl: string = uploadedImage.body?.url ?? '';
+  assert.ok(imageUrl.startsWith('/api/v1/uploads/products/'));
+  const fetchedImg = await fetch(`${base}${imageUrl}`, {
+    headers: { 'X-Forwarded-Proto': 'https' },
+  });
+  assert.equal(fetchedImg.status, 200);
+  assert.equal(fetchedImg.headers.get('content-type'), 'image/png');
+  const deletedImg = await request(
+    `/v1/admin/products/${productId}/images/${uploadedImage.body?.id}`,
+    { method: 'DELETE' },
+    adminToken,
+  );
+  assert.equal(deletedImg.response.status, 200);
+
+  // Notification metrics & push token registration
+  const pushReg = await request(
+    '/v1/notifications/push-token',
+    {
+      method: 'POST',
+      body: JSON.stringify({ token: `ExponentPushToken[${suffix}]`, platform: 'ANDROID' }),
+    },
+    freshCustomerToken,
+  );
+  assert.equal(pushReg.response.status, 201);
+  const notifMetrics = await request('/v1/admin/notifications/metrics', {}, adminToken);
+  assert.equal(notifMetrics.response.status, 200);
+  assert.ok(typeof notifMetrics.body?.deadLettered === 'number');
 });

@@ -5,12 +5,25 @@
     "scheme": "pkgroceries",
     "version": "0.1.0",
     "orientation": "portrait",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "plugins": ["expo-router", "expo-secure-store"],
+    "plugins": ["expo-router", "expo-secure-store", "expo-status-bar"],
     "android": {
       "package": "in.pkgroceries.customer",
-      "adaptiveIcon": { "backgroundColor": "#18683c" }
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#18683c"
+      }
     },
-    "experiments": { "typedRoutes": true }
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "cccc1cdf-8017-430b-85bd-ad027a7d805e"
+      }
+    },
+    "owner": "nit3iitr"
   }
 }

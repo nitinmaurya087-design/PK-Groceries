@@ -5,8 +5,11 @@ import {
   ServiceUnavailableException,
   Get,
   Headers,
+  NotFoundException,
   Param,
   Post,
+  Query,
+  Res,
   Body,
   UseGuards,
 } from '@nestjs/common';
@@ -17,6 +20,11 @@ import { AuthUser, CurrentUser } from './auth/current-user';
 import { PrismaService } from './prisma.service';
 import { calculateSubtotalPaise } from './order-pricing';
 import { NotificationsService } from './notifications.service';
+import {
+  assertGstInvoiceReady,
+  buildOrderInvoicePdf,
+  getInvoiceBusinessConfig,
+} from './pdf-invoice';
 import {
   assertSameRequest,
   fingerprintRequest,
@@ -44,6 +52,29 @@ export class OrdersController {
       include: { items: true, events: { orderBy: { createdAt: 'asc' } } },
     });
   }
+  @Get(':id/invoice.pdf')
+  async invoicePdf(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Query('gst') gst: string | undefined,
+    @Res() res: { setHeader(name: string, value: string): void; send(body: Buffer): void },
+  ) {
+    const config = gst === 'true' ? assertGstInvoiceReady() : getInvoiceBusinessConfig();
+    const order = await this.prisma.order.findFirst({
+      where: { id, userId: user.sub },
+      include: {
+        items: true,
+        user: { select: { name: true, phone: true, email: true } },
+        address: true,
+        refunds: true,
+      },
+    });
+    if (!order) throw new NotFoundException('Order not found.');
+    const pdf = buildOrderInvoicePdf(order, config);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="invoice-${order.orderNumber}.pdf"`);
+    res.send(pdf);
+  }
   @Post(':id/cancel') async cancel(@CurrentUser() user: AuthUser, @Param('id') id: string) {
     return this.prisma.$transaction(async (tx) => {
       const order = await tx.order.findFirst({
@@ -62,13 +93,21 @@ export class OrdersController {
       if (changed.count !== 1)
         throw new ConflictException('Order changed while cancelling. Refresh and try again.');
       for (const item of order.items) {
-        await tx.product.update({
-          where: { id: item.productId },
-          data: { stockQty: { increment: item.quantity } },
-        });
+        if (item.variantId) {
+          await tx.productVariant.update({
+            where: { id: item.variantId },
+            data: { stockQty: { increment: item.quantity } },
+          });
+        } else {
+          await tx.product.update({
+            where: { id: item.productId },
+            data: { stockQty: { increment: item.quantity } },
+          });
+        }
         await tx.stockMovement.create({
           data: {
             productId: item.productId,
+            variantId: item.variantId,
             quantity: item.quantity,
             reason: `CUSTOMER_ORDER_CANCELLED:${user.sub}`,
             referenceId: order.orderNumber,
@@ -82,6 +121,14 @@ export class OrdersController {
           note: 'Cancelled by customer before fulfilment.',
         },
       });
+      await this.notifications
+        .enqueueOrderNotification({
+          userId: user.sub,
+          eventType: 'ORDER_CANCELLED',
+          title: `Order ${order.orderNumber} cancelled`,
+          body: `Your order ${order.orderNumber} has been cancelled.`,
+        })
+        .catch(() => null);
       return { id, status: 'CANCELLED' };
     });
   }
@@ -104,19 +151,31 @@ export class OrdersController {
         const product = await tx.product.findFirst({
           where: { id: item.productId, isActive: true, isDemo: false },
         });
-        if (!product || product.stockQty < 1) {
+        let availableStock = product?.stockQty ?? 0;
+        if (item.variantId) {
+          const variant = await tx.productVariant.findFirst({
+            where: { id: item.variantId, productId: item.productId, isActive: true },
+          });
+          availableStock = variant?.stockQty ?? 0;
+        }
+        if (!product || availableStock < 1) {
           unavailable.push(item.productName);
           continue;
         }
-        const previous = await tx.cartItem.findUnique({
-          where: { cartId_productId: { cartId: cart.id, productId: product.id } },
+        const previous = await tx.cartItem.findFirst({
+          where: { cartId: cart.id, productId: product.id, variantId: item.variantId },
         });
-        const quantity = Math.min(product.stockQty, (previous?.quantity ?? 0) + item.quantity);
-        await tx.cartItem.upsert({
-          where: { cartId_productId: { cartId: cart.id, productId: product.id } },
-          update: { quantity },
-          create: { cartId: cart.id, productId: product.id, quantity },
-        });
+        const quantity = Math.min(availableStock, (previous?.quantity ?? 0) + item.quantity);
+        if (previous) {
+          await tx.cartItem.update({
+            where: { id: previous.id },
+            data: { quantity },
+          });
+        } else {
+          await tx.cartItem.create({
+            data: { cartId: cart.id, productId: product.id, variantId: item.variantId, quantity },
+          });
+        }
         added.push(product.name);
       }
       return { cartId: cart.id, added, unavailable };
@@ -155,6 +214,12 @@ export class OrdersController {
         );
       if (input.paymentMethod === 'UPI_MANUAL' && !process.env.UPI_QR_IMAGE_URL)
         throw new ServiceUnavailableException('Manual UPI payment is not configured yet.');
+      if (
+        input.paymentMethod === 'RAZORPAY' &&
+        (!process.env.RAZORPAY_KEY_ID?.trim() || !process.env.RAZORPAY_KEY_SECRET?.trim())
+      ) {
+        throw new ServiceUnavailableException('Razorpay online payment is not configured yet.');
+      }
       deliveryPaise = settings?.deliveryChargePaise ?? 0;
       if (!Number.isSafeInteger(deliveryPaise) || deliveryPaise < 0)
         throw new ServiceUnavailableException('Store delivery settings are invalid.');
@@ -173,7 +238,7 @@ export class OrdersController {
     }
     const cart = await this.prisma.cart.findUnique({
       where: { userId: user.sub },
-      include: { items: { include: { product: true } } },
+      include: { items: { include: { product: true, variant: true } } },
     });
     if (!cart?.items.length) {
       const completed = await this.prisma.order.findUnique({
@@ -186,13 +251,18 @@ export class OrdersController {
       }
       throw new BadRequestException('Your cart is empty.');
     }
-    const unavailable = cart.items.find(
-      ({ product, quantity }) => !product.isActive || product.isDemo || product.stockQty < quantity,
-    );
+    const unavailable = cart.items.find(({ product, variant, quantity }) => {
+      if (!product.isActive || product.isDemo) return true;
+      if (variant) return !variant.isActive || variant.stockQty < quantity;
+      return product.stockQty < quantity;
+    });
     if (unavailable)
       throw new ConflictException(`${unavailable.product.name} no longer has enough stock.`);
     const subtotalPaise = calculateSubtotalPaise(
-      cart.items.map(({ product, quantity }) => ({ pricePaise: product.pricePaise, quantity })),
+      cart.items.map(({ product, variant, quantity }) => ({
+        pricePaise: variant ? variant.pricePaise : product.pricePaise,
+        quantity,
+      })),
     );
     if (
       requiresDelivery &&
@@ -253,22 +323,39 @@ export class OrdersController {
           if (!Number.isSafeInteger(totalPaise) || totalPaise < 0)
             throw new BadRequestException('Order total exceeds the supported amount.');
           for (const item of cart.items) {
-            const updated = await tx.product.updateMany({
-              where: {
-                id: item.productId,
-                isActive: true,
-                isDemo: false,
-                stockQty: { gte: item.quantity },
-              },
-              data: { stockQty: { decrement: item.quantity } },
-            });
-            if (updated.count !== 1)
-              throw new ConflictException(
-                `${item.product.name} stock changed. Review your cart and try again.`,
-              );
+            if (item.variantId) {
+              const updatedVariant = await tx.productVariant.updateMany({
+                where: {
+                  id: item.variantId,
+                  productId: item.productId,
+                  isActive: true,
+                  stockQty: { gte: item.quantity },
+                },
+                data: { stockQty: { decrement: item.quantity } },
+              });
+              if (updatedVariant.count !== 1)
+                throw new ConflictException(
+                  `${item.product.name} variant stock changed. Review your cart and try again.`,
+                );
+            } else {
+              const updated = await tx.product.updateMany({
+                where: {
+                  id: item.productId,
+                  isActive: true,
+                  isDemo: false,
+                  stockQty: { gte: item.quantity },
+                },
+                data: { stockQty: { decrement: item.quantity } },
+              });
+              if (updated.count !== 1)
+                throw new ConflictException(
+                  `${item.product.name} stock changed. Review your cart and try again.`,
+                );
+            }
             await tx.stockMovement.create({
               data: {
                 productId: item.productId,
+                variantId: item.variantId,
                 quantity: -item.quantity,
                 reason: 'ONLINE_ORDER',
                 referenceId: orderNumber,
@@ -294,13 +381,15 @@ export class OrdersController {
               idempotencyHash,
               ...(input.notes ? { notes: input.notes } : {}),
               items: {
-                create: cart.items.map(({ product, quantity }) => ({
+                create: cart.items.map(({ product, variant, quantity }) => ({
                   productId: product.id,
-                  productName: product.name,
-                  sku: product.sku,
-                  unitPricePaise: product.pricePaise,
+                  variantId: variant?.id ?? null,
+                  variantName: variant?.name ?? null,
+                  productName: variant ? `${product.name} (${variant.name})` : product.name,
+                  sku: variant ? variant.sku : product.sku,
+                  unitPricePaise: variant ? variant.pricePaise : product.pricePaise,
                   quantity,
-                  lineTotalPaise: product.pricePaise * quantity,
+                  lineTotalPaise: (variant ? variant.pricePaise : product.pricePaise) * quantity,
                 })),
               },
               events: {

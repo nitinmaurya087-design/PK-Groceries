@@ -5,7 +5,7 @@ export default function Contact() {
       <h1>Contact the store</h1>
       <p>Musafirkhana, Amethi, Uttar Pradesh, India</p>
       <p>
-        Phone: <a href="tel:+919780419971">+91 97804 19971</a>
+        Phone: <a href="tel:+918317010462">+91 8317010462</a>
       </p>
       <p>
         WhatsApp: <a href="https://wa.me/918317010462">+91 83170 10462</a>

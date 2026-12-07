@@ -15,10 +15,12 @@
     "build": "tsc -p tsconfig.build.json",
     "lint": "eslint src prisma/seed.ts",
     "typecheck": "tsc --noEmit",
+    "test": "tsx --test src/*.test.ts",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:dev": "prisma migrate dev",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "admin:bootstrap": "tsx src/bootstrap-admin.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.2.1",

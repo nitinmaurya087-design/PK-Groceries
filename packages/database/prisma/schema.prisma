@@ -26,6 +26,7 @@ enum OrderStatus {
   PENDING
   CONFIRMED
   PACKING
+  PACKED
   READY_FOR_PICKUP
   OUT_FOR_DELIVERY
   DELIVERED
@@ -37,6 +38,7 @@ enum PaymentMethod {
   PAY_AT_STORE
   UPI_MANUAL
   CASH_AT_POS
+  RAZORPAY
 }
 
 enum PaymentStatus {
@@ -60,6 +62,7 @@ model User {
   role         UserRole      @default(CUSTOMER)
   isActive            Boolean              @default(true)
   marketingOptIn      Boolean              @default(false)
+  notifyOrderUpdates  Boolean              @default(true)
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
   addresses           Address[]
@@ -71,6 +74,10 @@ model User {
   loyaltyTransactions LoyaltyTransaction[]
   wishlistItems       WishlistItem[]
   notifications       NotificationOutbox[]
+  pushTokens          PushDeviceToken[]
+  shoppingLists       ShoppingList[]
+  recentlyViewed      RecentlyViewedProduct[]
+  reviews             ProductReview[]
 
   @@index([role, isActive])
 }
@@ -114,6 +121,11 @@ model StoreSettings {
   estimatedDeliveryText  String?
   pickupEnabled          Boolean  @default(true)
   deliveryEnabled        Boolean  @default(false)
+  privacyPolicyText      String?
+  termsText              String?
+  shippingPolicyText     String?
+  returnPolicyText       String?
+  refundPolicyText       String?
   updatedAt              DateTime @updatedAt
 }
 
@@ -184,6 +196,12 @@ model Product {
   purchaseReceiptLines PurchaseReceiptLine[]
   purchaseReturnLines  PurchaseReturnLine[]
   wishlistItems        WishlistItem[]
+  variants             ProductVariant[]
+  images               ProductImage[]
+  shoppingListItems    ShoppingListItem[]
+  recentlyViewed       RecentlyViewedProduct[]
+  reviews              ProductReview[]
+  batches              InventoryBatch[]
 
   @@index([categoryId, isActive])
   @@index([name])
@@ -192,6 +210,8 @@ model Product {
 model StockMovement {
   id          String   @id @default(cuid())
   productId   String
+  variantId   String?
+  batchId     String?
   quantity    Int
   reason      String
   referenceId String?
@@ -199,6 +219,7 @@ model StockMovement {
   product     Product  @relation(fields: [productId], references: [id])
 
   @@index([productId, createdAt])
+  @@index([variantId, createdAt])
 }
 
 model Supplier {
@@ -348,14 +369,16 @@ model Cart {
 }
 
 model CartItem {
-  id        String  @id @default(cuid())
+  id        String          @id @default(cuid())
   cartId    String
   productId String
+  variantId String?
   quantity  Int
-  cart      Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
-  product   Product @relation(fields: [productId], references: [id])
+  cart      Cart            @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  product   Product         @relation(fields: [productId], references: [id])
+  variant   ProductVariant? @relation(fields: [variantId], references: [id])
 
-  @@unique([cartId, productId])
+  @@index([cartId, productId, variantId])
 }
 
 model Order {
@@ -384,6 +407,7 @@ model Order {
   events              OrderEvent[]
   refunds             OrderRefund[]
   paymentTransactions PaymentTransaction[]
+  substitutions       OrderSubstitution[]
 
   @@unique([idempotencyScope, idempotencyKey])
   @@index([userId, createdAt])
@@ -392,16 +416,20 @@ model Order {
 }
 
 model OrderItem {
-  id             String  @id @default(cuid())
+  id             String          @id @default(cuid())
   orderId        String
   productId      String
+  variantId      String?
+  variantName    String?
   productName    String
   sku            String
   unitPricePaise Int
   quantity       Int
+  pickedQty      Int             @default(0)
   lineTotalPaise Int
-  order          Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  product        Product @relation(fields: [productId], references: [id])
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product        Product         @relation(fields: [productId], references: [id])
+  variant        ProductVariant? @relation(fields: [variantId], references: [id])
 
   @@index([productId])
 }
@@ -560,22 +588,73 @@ enum NotificationStatus {
 }
 
 model NotificationOutbox {
-  id        String              @id @default(cuid())
-  userId    String?
-  channel   NotificationChannel @default(IN_APP)
-  eventType String
-  title     String
-  body      String
-  status    NotificationStatus  @default(PENDING)
-  attempts  Int                 @default(0)
-  lastError String?
-  readAt    DateTime?
-  createdAt DateTime            @default(now())
-  updatedAt DateTime            @updatedAt
-  user      User?               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                String              @id @default(cuid())
+  userId            String?
+  channel           NotificationChannel @default(IN_APP)
+  eventType         String
+  title             String
+  body              String
+  status            NotificationStatus  @default(PENDING)
+  attempts          Int                 @default(0)
+  nextAttemptAt     DateTime            @default(now())
+  sentAt            DateTime?
+  deadLetteredAt    DateTime?
+  providerMessageId String?
+  lastError         String?
+  readAt            DateTime?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  user              User?               @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt, createdAt])
-  @@index([status, createdAt])
+  @@index([status, nextAttemptAt, createdAt])
+}
+
+model ProductVariant {
+  id           String      @id @default(cuid())
+  productId    String
+  name         String
+  sku          String      @unique
+  barcode      String?
+  pricePaise   Int
+  comparePaise Int?
+  stockQty     Int         @default(0)
+  lowStockAt   Int         @default(5)
+  isActive     Boolean     @default(true)
+  sortOrder    Int         @default(0)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  product      Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  cartItems    CartItem[]
+  orderItems   OrderItem[]
+
+  @@index([productId, isActive, sortOrder])
+}
+
+model ProductImage {
+  id         String   @id @default(cuid())
+  productId  String
+  url        String
+  altText    String?
+  storageKey String?
+  isPrimary  Boolean  @default(false)
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  product    Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, isPrimary, sortOrder])
+}
+
+model PushDeviceToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  platform  String   @default("ANDROID")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model AuditLog {
@@ -589,4 +668,115 @@ model AuditLog {
 
   @@index([actorId, createdAt])
   @@index([entityType, createdAt])
+}
+
+model ShoppingList {
+  id        String             @id @default(cuid())
+  userId    String
+  name      String
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     ShoppingListItem[]
+
+  @@index([userId, updatedAt])
+}
+
+model ShoppingListItem {
+  id        String       @id @default(cuid())
+  listId    String
+  productId String
+  variantId String?
+  quantity  Int          @default(1)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  list      ShoppingList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  product   Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([listId, productId, variantId])
+  @@index([productId])
+}
+
+model RecentlyViewedProduct {
+  id        String   @id @default(cuid())
+  userId    String
+  productId String
+  viewedAt  DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([userId, viewedAt])
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ProductReview {
+  id        String       @id @default(cuid())
+  userId    String
+  productId String
+  orderId   String
+  rating    Int
+  comment   String?
+  status    ReviewStatus @default(PENDING)
+  adminNote String?
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  product   Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, productId])
+  @@index([productId, status])
+}
+
+model InventoryBatch {
+  id              String    @id @default(cuid())
+  productId       String
+  variantId       String?
+  batchNumber     String
+  purchaseOrderId String?
+  supplierId      String?
+  receivedQty     Int
+  remainingQty    Int
+  costPaise       Int?
+  purchaseDate    DateTime  @default(now())
+  expiryDate      DateTime?
+  isQuarantined   Boolean   @default(false)
+  notes           String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  product         Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, expiryDate])
+  @@index([variantId, expiryDate])
+}
+
+enum SubstitutionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model OrderSubstitution {
+  id                  String             @id @default(cuid())
+  orderId             String
+  orderItemId         String
+  originalProductName String
+  substituteProductId String
+  substituteVariantId String?
+  substituteName      String
+  quantity            Int
+  priceDeltaPaise     Int
+  reason              String
+  status              SubstitutionStatus @default(PENDING)
+  requestedByUserId   String?
+  respondedAt         DateTime?
+  createdAt           DateTime           @default(now())
+  order               Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, status])
 }

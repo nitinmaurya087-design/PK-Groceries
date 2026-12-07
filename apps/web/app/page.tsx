@@ -1,11 +1,15 @@
 import Link from 'next/link';
+import { ProductThumbnail } from '@/components/product-thumbnail';
 type Product = {
   id: string;
+  slug: string;
   name: string;
   unitLabel: string;
   pricePaise: number;
   stockQty: number;
   isDemo: boolean;
+  imageUrl?: string | null;
+  images?: Array<{ id: string; url: string; altText: string | null; isPrimary: boolean }>;
 };
 type Category = { id: string; name: string; isDemo: boolean };
 const api = process.env.API_URL ?? 'http://localhost:4000';
@@ -40,11 +44,14 @@ export default async function Home() {
             <span className="mark">PK</span>
             <span>PK Groceries</span>
           </Link>
-          <input
-            aria-label="Search products"
-            className="search"
-            placeholder="Search atta, rice, snacks…"
-          />
+          <form action="/search">
+            <input
+              aria-label="Search products"
+              className="search"
+              name="q"
+              placeholder="Search atta, rice, snacks…"
+            />
+          </form>
           <nav className="navlinks">
             <Link href="/categories">Shop</Link>
             <Link href="/search">Products</Link>
@@ -120,10 +127,15 @@ export default async function Home() {
           <div className="products">
             {(products.data?.items ?? []).map((product) => (
               <article className="product" key={product.id}>
-                <div className="product-art" aria-hidden="true">
-                  🥬
-                </div>
-                <h3>{product.name}</h3>
+                <ProductThumbnail
+                  name={product.name}
+                  imageUrl={product.imageUrl}
+                  images={product.images}
+                  apiBase={api}
+                />
+                <h3>
+                  <Link href={`/products/${product.slug}`}>{product.name}</Link>
+                </h3>
                 <small>
                   {product.unitLabel} ·{' '}
                   {!product.isDemo && product.stockQty > 0

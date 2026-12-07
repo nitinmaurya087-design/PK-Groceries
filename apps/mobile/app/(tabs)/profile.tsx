@@ -216,6 +216,9 @@ export default function ProfileScreen() {
           >
             <Text style={s.secondaryText}>Sign out all devices</Text>
           </Pressable>
+          <Pressable onPress={() => router.push('/lists')} style={s.secondary}>
+            <Text style={s.secondaryText}>Saved shopping lists</Text>
+          </Pressable>
           <Pressable onPress={() => void signOut()} style={s.button}>
             <Text style={s.buttonText}>Sign out</Text>
           </Pressable>

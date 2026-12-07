@@ -25,18 +25,22 @@ type Cart = {
   items: Array<{
     id: string;
     quantity: number;
+    variantId?: string | null;
+    variant?: { id: string; name: string; pricePaise: number; stockQty: number } | null;
     product: { id: string; name: string; pricePaise: number; stockQty: number; isDemo: boolean };
   }>;
 };
 type Config = {
   deliveryEnabled: boolean;
+  upiEnabled: boolean;
+  razorpayEnabled?: boolean;
   deliveryChargePaise: number | null;
   minimumOrderPaise: number;
   freeDeliveryAbovePaise: number | null;
   pickupEnabled: boolean;
   serviceablePincodes: string[];
 };
-type Fulfilment = 'PICKUP' | 'DELIVERY';
+type Fulfilment = 'PICKUP' | 'DELIVERY' | 'UPI_MANUAL';
 export default function CheckoutScreen() {
   const router = useRouter();
   const [cart, setCart] = useState<Cart | null>(null);
@@ -76,7 +80,11 @@ export default function CheckoutScreen() {
     });
   }, [router]);
   const subtotal = useMemo(
-    () => cart?.items.reduce((sum, item) => sum + item.product.pricePaise * item.quantity, 0) ?? 0,
+    () =>
+      cart?.items.reduce(
+        (sum, item) => sum + (item.variant?.pricePaise ?? item.product.pricePaise) * item.quantity,
+        0,
+      ) ?? 0,
     [cart],
   );
   const selectedAddress = addresses.find((address) => address.id === addressId);
@@ -85,22 +93,25 @@ export default function CheckoutScreen() {
     config?.freeDeliveryAbovePaise !== undefined &&
     subtotal >= config.freeDeliveryAbovePaise;
   const deliveryCharge =
-    fulfilment === 'DELIVERY' ? (freeDelivery ? 0 : (config?.deliveryChargePaise ?? 0)) : 0;
+    fulfilment !== 'PICKUP' ? (freeDelivery ? 0 : (config?.deliveryChargePaise ?? 0)) : 0;
   const available = Boolean(
     cart?.items.length &&
-    cart.items.every((item) => !item.product.isDemo && item.product.stockQty >= item.quantity),
+    cart.items.every(
+      (item) =>
+        !item.product.isDemo && (item.variant?.stockQty ?? item.product.stockQty) >= item.quantity,
+    ),
   );
   const serviceable = Boolean(
     selectedAddress && config?.serviceablePincodes.includes(selectedAddress.postalCode),
   );
-  const belowMinimum = fulfilment === 'DELIVERY' && subtotal < (config?.minimumOrderPaise ?? 0);
+  const belowMinimum = fulfilment !== 'PICKUP' && subtotal < (config?.minimumOrderPaise ?? 0);
   async function place() {
     setError('');
     if (!cart?.items.length || !available) {
       setError('Your cart has unavailable items. Return to the cart and review them.');
       return;
     }
-    if (fulfilment === 'DELIVERY' && (!selectedAddress || !serviceable || belowMinimum)) {
+    if (fulfilment !== 'PICKUP' && (!selectedAddress || !serviceable || belowMinimum)) {
       setError('Choose a serviceable address and meet the store minimum before placing delivery.');
       return;
     }
@@ -117,7 +128,10 @@ export default function CheckoutScreen() {
               ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
             }
           : {
-              paymentMethod: 'CASH_ON_DELIVERY' as const,
+              paymentMethod:
+                fulfilment === 'UPI_MANUAL'
+                  ? ('UPI_MANUAL' as const)
+                  : ('CASH_ON_DELIVERY' as const),
               addressId,
               ...(appliedCoupon ? { couponCode: appliedCoupon.code } : {}),
             };
@@ -180,6 +194,13 @@ export default function CheckoutScreen() {
             title="Delivery · Cash on delivery"
             active={fulfilment === 'DELIVERY'}
             onPress={() => setFulfilment('DELIVERY')}
+          />
+        )}
+        {config.deliveryEnabled && config.upiEnabled && (
+          <Option
+            title="Delivery · Manual UPI"
+            active={fulfilment === 'UPI_MANUAL'}
+            onPress={() => setFulfilment('UPI_MANUAL')}
           />
         )}
         {!config.deliveryEnabled && (
@@ -296,7 +317,7 @@ export default function CheckoutScreen() {
           disabled={
             busy ||
             !available ||
-            (fulfilment === 'DELIVERY' && (!serviceable || belowMinimum || !config.deliveryEnabled))
+            (fulfilment !== 'PICKUP' && (!serviceable || belowMinimum || !config.deliveryEnabled))
           }
           onPress={() => void place()}
           style={[s.button, (busy || !available) && s.disabled]}

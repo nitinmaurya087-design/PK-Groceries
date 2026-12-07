@@ -1,8 +1,8 @@
 'use client';
 
 import { FormEvent, useEffect, useState } from 'react';
-import Link from 'next/link';
 import { adminRequest } from '@/lib/api';
+import { AdminShell } from '@/components/AdminShell';
 
 type Coupon = {
   id: string;
@@ -84,112 +84,93 @@ export default function CouponsPage() {
   }
 
   return (
-    <div className="shell">
-      <aside className="side">
-        <div className="brand">
-          <span className="mark">PK</span> PK Groceries
-        </div>
-        <nav>
-          <Link href="/dashboard">Overview</Link>
-          <Link href="/products">Products & categories</Link>
-          <Link href="/inventory">Inventory</Link>
-          <Link href="/purchases">Suppliers & purchases</Link>
-          <Link href="/orders">Orders</Link>
-          <Link href="/pos">Point of sale</Link>
-          <Link href="/reports">Sales reports</Link>
-          <Link href="/crm">CRM & loyalty</Link>
-          <Link className="active" href="/coupons">
-            Coupons
-          </Link>
-          <Link href="/settings">Delivery settings</Link>
-        </nav>
-      </aside>
-      <main className="main">
-        <header className="top">
-          <h1>Coupons & offers</h1>
-          <span className="tag">Promotions</span>
-        </header>
-        {error && (
-          <p role="alert" className="error">
-            {error}
-          </p>
+    <AdminShell
+      active="/coupons"
+      title="Coupons & offers"
+      subtitle="Create and toggle promotional discount codes with minimum order thresholds"
+      breadcrumbs={[{ label: 'Coupons' }]}
+      actions={<span className="tag">Promotions</span>}
+    >
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      <section className="panel">
+        <h2>Create coupon</h2>
+        <form className="stock-form" onSubmit={createCoupon}>
+          <input
+            aria-label="Coupon code"
+            required
+            minLength={3}
+            maxLength={32}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            placeholder="Code (e.g. SAVE10)"
+          />
+          <select
+            aria-label="Discount type"
+            value={discountType}
+            onChange={(e) => setDiscountType(e.target.value as 'PERCENT' | 'FLAT_PAISE')}
+          >
+            <option value="PERCENT">Percent (%)</option>
+            <option value="FLAT_PAISE">Flat (paise)</option>
+          </select>
+          <input
+            aria-label="Discount value"
+            type="number"
+            min="1"
+            required
+            value={discountValue}
+            onChange={(e) => setDiscountValue(e.target.value)}
+            placeholder="Value"
+          />
+          <input
+            aria-label="Minimum order in paise"
+            type="number"
+            min="0"
+            value={minOrderPaise}
+            onChange={(e) => setMinOrderPaise(e.target.value)}
+            placeholder="Min order (paise)"
+          />
+          <input
+            aria-label="Description"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Description (optional)"
+          />
+          <button disabled={busy}>Create coupon</button>
+        </form>
+      </section>
+      <section className="panel">
+        <h2>Existing coupons</h2>
+        {loading ? (
+          <p>Loading coupons…</p>
+        ) : coupons.length === 0 ? (
+          <p>No coupons configured.</p>
+        ) : (
+          coupons.map((c) => (
+            <article className="admin-product" key={c.id}>
+              <div>
+                <strong>
+                  {c.code} · {c.isActive ? 'Active' : 'Inactive'}
+                </strong>
+                <small>
+                  {c.discountType === 'PERCENT'
+                    ? `${c.discountValue}% off`
+                    : `₹${(c.discountValue / 100).toFixed(2)} off`}{' '}
+                  · Min order ₹{(c.minOrderPaise / 100).toFixed(2)} · Used {c.usedCount} times
+                  {c.description ? ` · ${c.description}` : ''}
+                </small>
+              </div>
+              <button type="button" disabled={busy} onClick={() => toggleActive(c)}>
+                {c.isActive ? 'Deactivate' : 'Activate'}
+              </button>
+            </article>
+          ))
         )}
-        {notice && <p role="status">{notice}</p>}
-        <section className="panel">
-          <h2>Create coupon</h2>
-          <form className="stock-form" onSubmit={createCoupon}>
-            <input
-              aria-label="Coupon code"
-              required
-              minLength={3}
-              maxLength={32}
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="Code (e.g. SAVE10)"
-            />
-            <select
-              aria-label="Discount type"
-              value={discountType}
-              onChange={(e) => setDiscountType(e.target.value as 'PERCENT' | 'FLAT_PAISE')}
-            >
-              <option value="PERCENT">Percent (%)</option>
-              <option value="FLAT_PAISE">Flat (paise)</option>
-            </select>
-            <input
-              aria-label="Discount value"
-              type="number"
-              min="1"
-              required
-              value={discountValue}
-              onChange={(e) => setDiscountValue(e.target.value)}
-              placeholder="Value"
-            />
-            <input
-              aria-label="Minimum order in paise"
-              type="number"
-              min="0"
-              value={minOrderPaise}
-              onChange={(e) => setMinOrderPaise(e.target.value)}
-              placeholder="Min order (paise)"
-            />
-            <input
-              aria-label="Description"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Description (optional)"
-            />
-            <button disabled={busy}>Create coupon</button>
-          </form>
-        </section>
-        <section className="panel">
-          <h2>Existing coupons</h2>
-          {loading ? (
-            <p>Loading coupons…</p>
-          ) : coupons.length === 0 ? (
-            <p>No coupons configured.</p>
-          ) : (
-            coupons.map((c) => (
-              <article className="admin-product" key={c.id}>
-                <div>
-                  <strong>
-                    {c.code} · {c.isActive ? 'Active' : 'Inactive'}
-                  </strong>
-                  <small>
-                    {c.discountType === 'PERCENT'
-                      ? `${c.discountValue}% off`
-                      : `₹${(c.discountValue / 100).toFixed(2)} off`}{' '}
-                    · Min order ₹{(c.minOrderPaise / 100).toFixed(2)} · Used {c.usedCount} times
-                    {c.description ? ` · ${c.description}` : ''}
-                  </small>
-                </div>
-                <button type="button" disabled={busy} onClick={() => toggleActive(c)}>
-                  {c.isActive ? 'Deactivate' : 'Activate'}
-                </button>
-              </article>
-            ))
-          )}
-        </section>
-      </main>
-    </div>
+      </section>
+    </AdminShell>
   );
 }

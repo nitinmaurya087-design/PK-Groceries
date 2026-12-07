@@ -15,6 +15,7 @@
     },
     "test": {
       "dependsOn": ["^test"],
+      "passThroughEnv": ["DATABASE_URL", "JWT_SECRET", "NODE_ENV"],
       "outputs": []
     },
     "dev": {
